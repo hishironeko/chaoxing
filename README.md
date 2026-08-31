@@ -19,6 +19,8 @@
 
 ## 功能亮点
 
+- **多账号并行刷课**：多个超星账号同时刷课互不顶号，每账号独立启停、独立配置（倍速/题库/通知/OCR 可覆盖全局）
+- **客户进度查询页**：客户输入手机号即可查询脱敏进度（仅百分比与状态），进度落盘、重启不丢
 - **可视化覆盖 100% 功能**：React + TailwindCSS 前端，桌面/移动自适应，实时日志与进度
 - **一键上手**：Windows `start.bat` 检查依赖后即启动前后端；支持 Docker 与便携打包
 - **题库全家桶**：Yanxi / LIKE / TikuAdapter / AI / SiliconFlow，可调覆盖率与自动提交
@@ -95,23 +97,30 @@ python main.py -u 手机号 -p 密码 -l 课程ID1,课程ID2 -a [retry|ask|conti
 
 ## 使用流程
 
-1) 登录：手机号+密码或上传 cookies  
-2) 选课：多选或默认全部课程  
-3) 配置：倍速、并发、题库、通知、OCR  
-4) 开始：一键启动任务，实时查看进度/日志  
-5) 监控：完成/异常自动推送（如启用通知）
+1) 添加账号：在「账号管理」页录入客户账号密码（添加时自动登录超星验证）  
+2) 选课与配置：进入账号详情页选择课程；需要时开启「独立配置」覆盖全局设置  
+3) 启动：单账号启动，或「全部启动」（自动错峰登录避免风控）  
+4) 监控：详情页实时查看进度/章节/日志；随时可停止（秒级在检查点生效）  
+5) 客户查询：把「客户查询」页发给客户，输入手机号查脱敏进度  
+6) 通知：完成/异常自动推送（如启用通知）
 
 ## 目录速览
 
 ```
 chaoxing/
-├── app.py                      # Flask 后端入口
+├── app.py                      # Flask 后端入口（多账号 API + 静态托管）
 ├── main.py                     # 命令行入口
+├── task_manager.py             # 多账号任务调度（启停/进度落盘）
+├── accounts_store.py           # 账号存储（data/accounts.json）
+├── progress_store.py           # 进度快照存储（data/progress.json）
+├── config_merge.py             # 全局配置 + 账号覆盖合并
 ├── start.bat                   # Windows 一键启动
 ├── clean_and_build_portable.bat
 ├── config_template.ini         # 配置模板
-├── api/                        # 后端接口
+├── api/                        # 后端接口（会话隔离/任务上下文/日志路由）
 ├── web/                        # 前端（React + Vite + TailwindCSS）
+├── tests/                      # pytest 测试（uv run pytest）
+├── data/                       # 本地账号与进度数据（不入库）
 └── resource/                   # 静态资源、模型等
 ```
 
