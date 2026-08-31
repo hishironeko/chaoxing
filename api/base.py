@@ -7,7 +7,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from enum import Enum
 from hashlib import md5
-from typing import Self, Optional, Literal
+from typing import Optional, Literal
 
 import requests
 from loguru import logger
@@ -34,37 +34,14 @@ def get_timestamp():
     return str(int(time.time() * 1000))
 
 
-class SessionManager:
-    _instance = None
-
-    def __new__(cls, *args, **kwargs):
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-        return cls._instance
-
-    def __init__(self):
-        self._session = requests.Session()
-        self._session.mount("https://", HTTPAdapter(max_retries=10))
-        self._session.mount("http://", HTTPAdapter(max_retries=10))
-        self._session.request = functools.partial(self._session.request, timeout=5)
-        # For debug purposes
-        # self._session.verify=False
-        self._session.headers.clear()
-        self._session.headers.update(gc.HEADERS)
-        self._session.cookies.update(use_cookies())
-
-    @classmethod
-    def get_instance(cls) -> Self:
-        return cls()
-
-    @classmethod
-    def get_session(cls) -> requests.Session:
-        instance = cls.get_instance()
-        return instance._session
-
-    @classmethod
-    def update_cookies(cls):
-        cls.get_instance()._session.cookies.update(use_cookies())
+def build_session() -> requests.Session:
+    session = requests.Session()
+    session.mount("https://", HTTPAdapter(max_retries=10))
+    session.mount("http://", HTTPAdapter(max_retries=10))
+    session.request = functools.partial(session.request, timeout=5)
+    session.headers.clear()
+    session.headers.update(gc.HEADERS)
+    return session
 
 
 class Account:
@@ -112,11 +89,13 @@ class StudyResult(Enum):
         return self != StudyResult.SUCCESS
 
 class Chaoxing:
-    def __init__(self, account: Account = None, tiku: Tiku = None, **kwargs):
+    def __init__(self, account: Account = None, tiku: Tiku = None, persist_cookies: bool = True, session: requests.Session = None, **kwargs):
         self.account = account
         self.cipher = AESCipher()
         self.tiku = tiku
         self.kwargs = kwargs
+        self.persist_cookies = persist_cookies
+        self.session = session if session is not None else build_session()
         self.rollback_times = 0
         self.rate_limiter = RateLimiter(0.5) # 其他接口速率限制比较松
         self.video_log_limiter = RateLimiter(2) # 上报进度极其容易卡验证码，限制2s一次
@@ -124,8 +103,8 @@ class Chaoxing:
     def login(self, login_with_cookies=False):
         if login_with_cookies:
             logger.info("Logging in with cookies")
-            SessionManager.update_cookies()
-            logger.debug(f"Logged in with cookies: {SessionManager.get_instance()._session.cookies}")
+            self.session.cookies.update(use_cookies())
+            logger.debug(f"Logged in with cookies: {self.session.cookies}")
             if not self._validate_cookie_session():
                 logger.warning("Cookie 登录校验失败，尝试使用账号密码重新登录")
                 if self.account and self.account.username and self.account.password:
@@ -150,15 +129,16 @@ class Chaoxing:
         logger.trace("正在尝试登录...")
         resp = _session.post(_url, headers=gc.HEADERS, data=_data)
         if resp and resp.json()["status"] == True:
-            save_cookies(_session)
-            SessionManager.update_cookies()
+            self.session.cookies.update(_session.cookies.get_dict())
+            if self.persist_cookies:
+                save_cookies(_session)
             logger.info("登录成功...")
             return {"status": True, "msg": "登录成功"}
         else:
             return {"status": False, "msg": str(resp.json()["msg2"])}
 
     def _validate_cookie_session(self) -> bool:
-        session = SessionManager.get_instance()._session
+        session = self.session
         if not session.cookies.get("_uid"):
             return False
 
@@ -185,11 +165,11 @@ class Chaoxing:
         return True
 
     def get_fid(self):
-        _session = SessionManager.get_session()
+        _session = self.session
         return _session.cookies.get("fid")
 
     def get_uid(self):
-        s = SessionManager.get_session()
+        s = self.session
         if "_uid" in s.cookies:
             return s.cookies["_uid"]
         if "UID" in s.cookies:
@@ -197,7 +177,7 @@ class Chaoxing:
         raise ValueError("Cannot get uid !")
 
     def get_course_list(self):
-        _session = SessionManager.get_session()
+        _session = self.session
         _url = "https://mooc2-ans.chaoxing.com/mooc2-ans/visit/courselistdata"
         _data = {"courseType": 1, "courseFolderId": 0, "query": "", "superstarClass": 0}
         logger.trace("正在读取所有的课程列表...")
@@ -227,7 +207,7 @@ class Chaoxing:
         return course_list
 
     def get_course_point(self, _courseid, _clazzid, _cpi):
-        _session = SessionManager.get_session()
+        _session = self.session
         _url = f"https://mooc2-ans.chaoxing.com/mooc2-ans/mycourse/studentcourse?courseid={_courseid}&clazzid={_clazzid}&cpi={_cpi}&ut=s"
         logger.trace("开始读取课程所有章节...")
         _resp = _session.get(_url)
@@ -236,7 +216,7 @@ class Chaoxing:
         return decode_course_point(_resp.text)
 
     def get_job_list(self, course: dict, point: dict) -> tuple[list[dict], dict]:
-        _session = SessionManager.get_session()
+        _session = self.session
         self.rate_limiter.limit_rate()
         job_list = []
         job_info = {}
@@ -430,20 +410,7 @@ class Chaoxing:
         return None
 
     def _recover_after_forbidden(self, session: requests.Session, job: dict, _type: Literal["Video", "Audio"]):
-        SessionManager.update_cookies()
-        refreshed = self._refresh_video_status(session, job, _type)
-        if refreshed:
-            return refreshed
-
-        # FIXME: Temporarily disabled for multithreading support
-        if False and self.account and self.account.username and self.account.password:
-            login_result = self.login(login_with_cookies=False)
-            if login_result.get("status"):
-                SessionManager.update_cookies()
-                return self._refresh_video_status(session, job, _type)
-            logger.warning("账号密码登录失败: {}", login_result.get("msg"))
-
-        return None
+        return self._refresh_video_status(session, job, _type)
 
 
     def study_video(
@@ -455,7 +422,7 @@ class Chaoxing:
         _type: Literal["Video", "Audio"] = "Video",
         progress_callback=None,
     ) -> StudyResult:
-        _session = SessionManager.get_session()
+        _session = self.session
 
         headers = gc.VIDEO_HEADERS if _type == "Video" else gc.AUDIO_HEADERS
         _info_url = f"https://mooc1.chaoxing.com/ananas/status/{_job['objectid']}?k={self.get_fid()}&flag=normal"
@@ -580,7 +547,7 @@ class Chaoxing:
             - get_timestamp(): To get current timestamp
             - re module for regular expression matching
         """
-        _session = SessionManager.get_session()
+        _session = self.session
         _url = f"https://mooc1.chaoxing.com/ananas/job/document?jobid={_job['jobid']}&knowledgeid={re.findall(r'nodeId_(.*?)-', _job['otherinfo'])[0]}&courseid={_course['courseId']}&clazzid={_course['clazzId']}&jtoken={_job['jtoken']}&_dc={get_timestamp()}"
         _resp = _session.get(_url)
         if _resp.status_code != 200:
@@ -748,7 +715,7 @@ class Chaoxing:
             return decorator
 
         # 学习通这里根据参数差异能重定向至两个不同接口, 需要定向至https://mooc1.chaoxing.com/mooc-ans/workHandle/handle
-        _session = SessionManager.get_session()
+        _session = self.session
 
         _url = "https://mooc1.chaoxing.com/mooc-ans/api/work"
 
@@ -992,7 +959,7 @@ class Chaoxing:
         """
         阅读任务学习, 仅完成任务点, 并不增长时长
         """
-        _session = SessionManager.get_session()
+        _session = self.session
         _resp = _session.get(
             url="https://mooc1.chaoxing.com/ananas/job/readv2",
             params={
@@ -1012,7 +979,7 @@ class Chaoxing:
             return StudyResult.SUCCESS
 
     def study_emptypage(self, _course, point):
-        _session = SessionManager.get_session()
+        _session = self.session
         # &cpi=0&verificationcode=&mooc2=1&microTopicId=0&editorPreview=0
         _resp = _session.get(
             url="https://mooc1.chaoxing.com/mooc-ans/mycourse/studentstudyAjax",
