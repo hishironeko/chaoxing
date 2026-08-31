@@ -21,6 +21,7 @@ from api.logger import logger
 from api.config import GlobalConst as gc
 from api.cookies import use_cookies
 from api.vision_ocr import vision_ocr, is_vision_ocr_enabled
+from api.task_context import TASK_CONTEXT
 import requests
 
 try:
@@ -235,10 +236,14 @@ def _ocr_image_to_text(img_url: str) -> str:
 
     # 下载图片
     try:
-        # 使用带登录 Cookie 的会话下载图片，避免 403
-        session = requests.Session()
-        session.headers.update(gc.HEADERS)
-        session.cookies.update(use_cookies())
+        # 优先使用任务所属账号的会话；无上下文时退回文件 cookie 会话，避免 403
+        ctx_session = (TASK_CONTEXT.get() or {}).get("session")
+        if ctx_session is not None:
+            session = ctx_session
+        else:
+            session = requests.Session()
+            session.headers.update(gc.HEADERS)
+            session.cookies.update(use_cookies())
 
         # 对超星图片域名补充一个简单 Referer，进一步降低 403 概率
         extra_headers = {}

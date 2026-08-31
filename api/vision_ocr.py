@@ -25,6 +25,7 @@ from typing import Optional, Dict, Any
 import requests
 
 from api.logger import logger
+from api.task_context import TASK_CONTEXT
 
 # ============== 配置常量 ==============
 
@@ -84,7 +85,15 @@ _VISION_OCR_LOCK = threading.Lock()
 
 
 def _load_vision_ocr_config() -> Optional[Dict[str, str]]:
-    """从环境变量加载视觉 OCR 配置"""
+    """加载视觉 OCR 配置。
+
+    优先读取任务上下文中的账号级配置（多账号并行时互不串扰，值为 None 表示该账号显式关闭）；
+    无上下文时回退到环境变量（CLI 行为），并保留模块级缓存。
+    """
+    ctx = TASK_CONTEXT.get() or {}
+    if "ocr_config" in ctx:
+        return ctx["ocr_config"]
+
     global _VISION_OCR_ENABLED, _VISION_OCR_CONFIG
 
     with _VISION_OCR_LOCK:

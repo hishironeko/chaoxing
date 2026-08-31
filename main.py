@@ -27,6 +27,7 @@ from api.logger import logger
 from api.notification import Notification
 from api.live import Live
 from api.live_process import LiveProcessor
+from api.task_context import start_thread_with_context, submit_with_context
 
 class ChapterResult(enum.Enum):
     SUCCESS=0,
@@ -247,12 +248,11 @@ def process_job(chaoxing: Chaoxing, course: dict, job: dict, job_info: dict, spe
             )
             
             # 启动直播处理线程
-            thread = threading.Thread(
-                target=LiveProcessor.run_live,
+            thread = start_thread_with_context(
+                LiveProcessor.run_live,
                 args=(live, speed),
                 daemon=True
             )
-            thread.start()
             thread.join()  # 等待直播处理完成
             return StudyResult.SUCCESS
         except Exception as e:
@@ -290,11 +290,10 @@ class JobProcessor:
             self.task_queue.put(task)
 
         for i in range(self.worker_num):
-            thread = threading.Thread(target=self.worker_thread, daemon=True)
+            thread = start_thread_with_context(self.worker_thread, daemon=True)
             self.threads.append(thread)
-            thread.start()
 
-        threading.Thread(target=self.retry_thread, daemon=True).start()
+        start_thread_with_context(self.retry_thread, daemon=True)
 
         self.task_queue.join()
         time.sleep(0.5)
@@ -405,8 +404,17 @@ def process_chapter(chaoxing: Chaoxing, course:dict[str, Any], point:dict[str, A
     job_results:list[StudyResult]=[]
     video_progress_callback = config.get("video_progress_callback") if config else None
     with ThreadPoolExecutor(max_workers=5) as executor:
-        for result in executor.map(lambda job: process_job(chaoxing, course, job, job_info, speed, progress_callback=video_progress_callback), jobs):
-            job_results.append(result)
+        futures = [
+            submit_with_context(
+                executor,
+                process_job,
+                chaoxing, course, job, job_info, speed,
+                progress_callback=video_progress_callback,
+            )
+            for job in jobs
+        ]
+        for future in futures:
+            job_results.append(future.result())
     
     for result in job_results:
         if result.is_failure():
