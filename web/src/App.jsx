@@ -4,12 +4,26 @@ import CourseSelection from './components/CourseSelection';
 import StudyProgress from './components/StudyProgress';
 import api from './api/axios';
 
+const USER_INFO_KEY = 'chaoxing_user_info';
+
+const loadStoredUser = () => {
+  try {
+    const raw = localStorage.getItem(USER_INFO_KEY);
+    if (!raw) return null;
+    const info = JSON.parse(raw);
+    return info && info.username ? info : null;
+  } catch {
+    return null;
+  }
+};
+
 function App() {
-  const [step, setStep] = useState('login');
-  const [userInfo, setUserInfo] = useState(null);
+  const [userInfo, setUserInfo] = useState(loadStoredUser);
+  const [step, setStep] = useState(userInfo ? 'courses' : 'login');
   const [taskId, setTaskId] = useState(null);
 
   const handleLoginSuccess = (info) => {
+    localStorage.setItem(USER_INFO_KEY, JSON.stringify(info));
     setUserInfo(info);
     setStep('courses');
   };
@@ -33,6 +47,7 @@ function App() {
   };
 
   const handleLogout = () => {
+    localStorage.removeItem(USER_INFO_KEY);
     setUserInfo(null);
     setTaskId(null);
     setStep('login');
