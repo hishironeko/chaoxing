@@ -28,6 +28,7 @@ from api.decode import (
     decode_questions_info,
 )
 from api.exceptions import MaxRetryExceeded
+from api.task_context import is_cancelled
 
 
 def get_timestamp():
@@ -82,6 +83,7 @@ class StudyResult(Enum):
     FORBIDDEN = 1  # 403
     ERROR = 2
     TIMEOUT = 3
+    CANCELLED = 4
 
     def is_success(self):
         return self == StudyResult.SUCCESS
@@ -469,6 +471,10 @@ class Chaoxing:
             return StudyResult.SUCCESS
 
         while not passed:
+            if is_cancelled():
+                pbar.close()
+                logger.info("任务被取消: {}", _job["name"])
+                return StudyResult.CANCELLED
             # Sometimes the last request needs to be sent several times to complete the task
             if play_time - last_log_time >= wait_time or play_time == duration:
 

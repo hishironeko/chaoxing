@@ -19,6 +19,15 @@ def current_context() -> dict:
     return dict(TASK_CONTEXT.get() or {})
 
 
+def get_cancel_event() -> Optional[threading.Event]:
+    return (TASK_CONTEXT.get() or {}).get("cancel_event")
+
+
+def is_cancelled() -> bool:
+    event = get_cancel_event()
+    return event is not None and event.is_set()
+
+
 def _run_with_context(ctx: dict, fn: Callable, args: tuple, kwargs: dict) -> Any:
     token = TASK_CONTEXT.set(ctx)
     try:

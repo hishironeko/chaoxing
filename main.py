@@ -8,7 +8,7 @@ import time
 import traceback
 from concurrent.futures.thread import ThreadPoolExecutor
 from dataclasses import dataclass
-from queue import PriorityQueue
+from queue import Empty, PriorityQueue
 try:
     from queue import ShutDown
 except ImportError:
@@ -27,13 +27,14 @@ from api.logger import logger
 from api.notification import Notification
 from api.live import Live
 from api.live_process import LiveProcessor
-from api.task_context import start_thread_with_context, submit_with_context
+from api.task_context import start_thread_with_context, submit_with_context, is_cancelled
 
 class ChapterResult(enum.Enum):
     SUCCESS=0,
     ERROR=1,
     NOT_OPEN=2,
     PENDING=3
+    CANCELLED=4
 
 
 def log_error(func):
@@ -207,6 +208,8 @@ def process_job(chaoxing: Chaoxing, course: dict, job: dict, job_info: dict, spe
         video_result = chaoxing.study_video(
             course, job, job_info, _speed=speed, _type="Video", progress_callback=progress_callback
         )
+        if video_result is StudyResult.CANCELLED:
+            return video_result
         if video_result.is_failure():
             logger.warning("当前任务非视频任务, 正在尝试音频任务解码")
             video_result = chaoxing.study_video(
@@ -254,6 +257,8 @@ def process_job(chaoxing: Chaoxing, course: dict, job: dict, job_info: dict, spe
                 daemon=True
             )
             thread.join()  # 等待直播处理完成
+            if is_cancelled():
+                return StudyResult.CANCELLED
             return StudyResult.SUCCESS
         except Exception as e:
             logger.error(f"处理直播任务时出错: {str(e)}")
@@ -298,19 +303,58 @@ class JobProcessor:
         self.task_queue.join()
         time.sleep(0.5)
 
+    def _drain_on_cancel(self):
+        """取消时清空两个队列并补齐 task_done 记账，让 run() 的 join 快速返回"""
+        while True:
+            drained = False
+            while True:
+                try:
+                    task = self.task_queue.get_nowait()
+                except Empty:
+                    break
+                drained = True
+                task.result = ChapterResult.CANCELLED
+                self.task_queue.task_done()
+            while True:
+                try:
+                    task = self.retry_queue.get_nowait()
+                except Empty:
+                    break
+                drained = True
+                task.result = ChapterResult.CANCELLED
+                # 重试队列里的任务在 task_queue 上仍有一次未销账的计数
+                self.task_queue.task_done()
+            if not drained:
+                break
 
     @log_error
     def worker_thread(self):
         tqdm.set_lock(tqdm.get_lock())
         while True:
+            if is_cancelled():
+                self._drain_on_cancel()
+                return
             try:
-                task = self.task_queue.get()
+                task = self.task_queue.get(timeout=0.3)
+            except Empty:
+                continue
             except ShutDown:
                 logger.info("Queue shut down")
                 return
 
+            if is_cancelled():
+                task.result = ChapterResult.CANCELLED
+                self.task_queue.task_done()
+                self._drain_on_cancel()
+                return
+
             # 处理单个章节，并在需要时通过 config 中的回调上报章节完成进度
             task.result = process_chapter(self.chaoxing, self.course, task.point, self.speed, self.config)
+
+            if task.result is ChapterResult.CANCELLED:
+                self.task_queue.task_done()
+                self._drain_on_cancel()
+                return
 
             match task.result:
                 case ChapterResult.SUCCESS:
@@ -356,7 +400,18 @@ class JobProcessor:
     def retry_thread(self):
         try:
             while True:
-                task = self.retry_queue.get()
+                if is_cancelled():
+                    self._drain_on_cancel()
+                    return
+                try:
+                    task = self.retry_queue.get(timeout=0.3)
+                except Empty:
+                    continue
+                if is_cancelled():
+                    task.result = ChapterResult.CANCELLED
+                    self.task_queue.task_done()
+                    self._drain_on_cancel()
+                    return
                 self.task_queue.put(task)
                 self.task_queue.task_done() # task_done is not called when a task failed and needs to be retried, so if is reput into the queue, the task num will increase by one and become more than the real task number
                 time.sleep(1)
@@ -370,6 +425,9 @@ def process_chapter(chaoxing: Chaoxing, course:dict[str, Any], point:dict[str, A
     当所有任务点成功完成时，如果 config 中提供了 chapter_done_callback，
     则回调通知外部（如 Web 端）更新进度统计。
     """
+    if is_cancelled():
+        return ChapterResult.CANCELLED
+
     logger.info(f'当前章节: {point["title"]}')
 
     # 通知外部当前章节开始（用于前端显示当前正在学习的章节）
@@ -417,6 +475,8 @@ def process_chapter(chaoxing: Chaoxing, course:dict[str, Any], point:dict[str, A
             job_results.append(future.result())
     
     for result in job_results:
+        if result is StudyResult.CANCELLED:
+            return ChapterResult.CANCELLED
         if result.is_failure():
             return ChapterResult.ERROR
 
@@ -435,6 +495,9 @@ def process_chapter(chaoxing: Chaoxing, course:dict[str, Any], point:dict[str, A
 
 def process_course(chaoxing: Chaoxing, course:dict[str, Any], config: dict):
     """处理单个课程"""
+    if is_cancelled():
+        return
+
     logger.info(f"开始学习课程: {course['title']}")
     
     # 获取当前课程的所有章节
@@ -553,6 +616,9 @@ def main():
         # 开始学习
         logger.info(f"课程列表过滤完毕, 当前课程任务数量: {len(course_task)}")
         for course in course_task:
+            if is_cancelled():
+                logger.info("任务已取消, 停止后续课程")
+                break
             process_course(chaoxing, course, common_config)
         
         logger.info("所有课程学习任务已完成")
