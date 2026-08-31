@@ -1,76 +1,68 @@
-import React, { useState } from 'react';
-import Login from './components/Login';
-import CourseSelection from './components/CourseSelection';
-import StudyProgress from './components/StudyProgress';
-import api from './api/axios';
+import React, { useState, useEffect } from 'react';
+import AccountListPage from './pages/AccountListPage';
+import AccountDetailPage from './pages/AccountDetailPage';
+import QueryPage from './pages/QueryPage';
+import { Users, Search } from 'lucide-react';
 
-const USER_INFO_KEY = 'chaoxing_user_info';
-
-const loadStoredUser = () => {
-  try {
-    const raw = localStorage.getItem(USER_INFO_KEY);
-    if (!raw) return null;
-    const info = JSON.parse(raw);
-    return info && info.username ? info : null;
-  } catch {
-    return null;
+const parseHash = () => {
+  const hash = window.location.hash || '#/';
+  const detail = hash.match(/^#\/account\/(.+)$/);
+  if (detail) {
+    return { page: 'detail', username: decodeURIComponent(detail[1]) };
   }
+  if (hash.startsWith('#/query')) {
+    return { page: 'query' };
+  }
+  return { page: 'list' };
 };
 
+const NavLink = ({ href, active, children }) => (
+  <a
+    href={href}
+    className={`flex items-center px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+      active
+        ? 'bg-primary/10 text-primary'
+        : 'text-muted-foreground hover:text-gray-900 hover:bg-gray-100'
+    }`}
+  >
+    {children}
+  </a>
+);
+
 function App() {
-  const [userInfo, setUserInfo] = useState(loadStoredUser);
-  const [step, setStep] = useState(userInfo ? 'courses' : 'login');
-  const [taskId, setTaskId] = useState(null);
+  const [route, setRoute] = useState(parseHash);
 
-  const handleLoginSuccess = (info) => {
-    localStorage.setItem(USER_INFO_KEY, JSON.stringify(info));
-    setUserInfo(info);
-    setStep('courses');
-  };
-
-  const handleStartStudy = async (settings) => {
-    try {
-      const response = await api.post('/start', {
-        username: userInfo.username,
-        password: userInfo.password,
-        ...settings,
-      });
-
-      if (response.data.status) {
-        setTaskId(response.data.data.task_id);
-        setStep('progress');
-      }
-    } catch (err) {
-      console.error('启动学习任务失败:', err);
-      alert('启动学习任务失败，请重试');
-    }
-  };
-
-  const handleLogout = () => {
-    localStorage.removeItem(USER_INFO_KEY);
-    setUserInfo(null);
-    setTaskId(null);
-    setStep('login');
-  };
-
-  const handleBackToHome = () => {
-    setTaskId(null);
-    setStep('courses');
-  };
+  useEffect(() => {
+    const onHashChange = () => setRoute(parseHash());
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
 
   return (
-    <div className="App">
-      {step === 'login' && <Login onLoginSuccess={handleLoginSuccess} />}
-      {step === 'courses' && (
-        <CourseSelection
-          userInfo={userInfo}
-          onStartStudy={handleStartStudy}
-          onLogout={handleLogout}
-        />
+    <div className="App min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100">
+      <header className="bg-white/80 backdrop-blur border-b border-gray-200 sticky top-0 z-20">
+        <div className="max-w-7xl mx-auto px-6 h-14 flex items-center justify-between">
+          <a href="#/" className="text-lg font-bold text-gray-900">
+            超星多账号刷课
+          </a>
+          <nav className="flex items-center space-x-2">
+            <NavLink href="#/" active={route.page === 'list' || route.page === 'detail'}>
+              <Users className="mr-1.5 h-4 w-4" />
+              账号管理
+            </NavLink>
+            <NavLink href="#/query" active={route.page === 'query'}>
+              <Search className="mr-1.5 h-4 w-4" />
+              客户查询
+            </NavLink>
+          </nav>
+        </div>
+      </header>
+
+      {route.page === 'list' && <AccountListPage />}
+      {route.page === 'detail' && (
+        <AccountDetailPage key={route.username} username={route.username} />
       )}
-      {step === 'progress' && taskId && (
-        <StudyProgress taskId={taskId} onBack={handleBackToHome} />
-      )}
+      {route.page === 'query' && <QueryPage />}
     </div>
   );
 }
