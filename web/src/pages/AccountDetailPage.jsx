@@ -215,13 +215,18 @@ const AccountDetailPage = ({ username }) => {
                   </CardTitle>
                   <CardDescription>不选择任何课程则学习全部课程</CardDescription>
                 </div>
-                <Button variant="outline" size="sm" onClick={fetchCourses} disabled={coursesLoading}>
+                <Button variant="outline" size="sm" onClick={fetchCourses} disabled={coursesLoading || running}>
                   <RefreshCw className={`mr-2 h-4 w-4 ${coursesLoading ? 'animate-spin' : ''}`} />
                   刷新课程
                 </Button>
               </div>
             </CardHeader>
             <CardContent>
+              {running && (
+                <div className="mb-3 p-2 bg-orange-50 border border-orange-200 rounded text-xs text-orange-600">
+                  任务运行中无法刷新课程（避免重复登录顶号），请先停止任务
+                </div>
+              )}
               {coursesLoading ? (
                 <div className="flex items-center justify-center py-10 text-muted-foreground">
                   <Loader2 className="mr-2 h-5 w-5 animate-spin" />

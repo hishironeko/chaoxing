@@ -51,6 +51,43 @@ def test_duplicate_start_rejected(tmp_path, monkeypatch):
     release.set()
 
 
+def test_concurrent_start_is_atomic(tmp_path, monkeypatch):
+    manager = _make_manager(tmp_path)
+    manager.accounts.add("138", "pw")
+    release = threading.Event()
+    monkeypatch.setattr(manager, "_run_task", lambda username, c, e: release.wait(10))
+
+    import main as main_module
+
+    original_init = main_module.init_chaoxing
+
+    def slow_init(*args, **kwargs):
+        time.sleep(0.3)  # 放大检查与创建之间的竞态窗口
+        return original_init(*args, **kwargs)
+
+    monkeypatch.setattr(main_module, "init_chaoxing", slow_init)
+
+    results = []
+
+    def try_start():
+        try:
+            manager.start("138")
+            results.append("ok")
+        except TaskAlreadyRunning:
+            results.append("conflict")
+
+    threads = [threading.Thread(target=try_start) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=15)
+
+    assert results.count("ok") == 1
+    assert results.count("conflict") == 1
+
+    release.set()
+
+
 def test_stop_cancels_running_task(tmp_path, monkeypatch):
     manager = _make_manager(tmp_path)
     manager.accounts.add("138", "pw")

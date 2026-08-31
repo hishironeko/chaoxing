@@ -108,69 +108,70 @@ class TaskManager:
         if account is None:
             raise KeyError(username)
 
+        # 检查与创建必须原子：锁外的 is_running 检查会被并发启动同时通过
         with self._lock:
             if self.is_running(username):
                 raise TaskAlreadyRunning(username)
 
-        effective = merge_effective_config(self.config_provider(), account.get("override"))
-        common_config = {
-            "username": account["username"],
-            "password": account["password"],
-            "course_list": account.get("selected_courses") or None,
-            "speed": effective["speed"],
-            "jobs": effective["jobs"],
-            "notopen_action": effective["notopen_action"],
-            "use_cookies": False,
-        }
-        chaoxing = main_module.init_chaoxing(common_config, effective["tiku_config"], persist_cookies=False)
-        cancel_event = threading.Event()
+            effective = merge_effective_config(self.config_provider(), account.get("override"))
+            common_config = {
+                "username": account["username"],
+                "password": account["password"],
+                "course_list": account.get("selected_courses") or None,
+                "speed": effective["speed"],
+                "jobs": effective["jobs"],
+                "notopen_action": effective["notopen_action"],
+                "use_cookies": False,
+            }
+            chaoxing = main_module.init_chaoxing(common_config, effective["tiku_config"], persist_cookies=False)
+            cancel_event = threading.Event()
 
-        now = time.time()
-        open_task_log(username)
-        self._runtime[username] = {
-            "thread": None,
-            "cancel_event": cancel_event,
-            "chaoxing": chaoxing,
-            "status": {
-                "status": "running",
-                "progress": 0,
-                "total": 0,
-                "current_course": "",
-                "current_chapter": "",
-                "current_task": "",
-                "start_time": now,
-                "stats": {
-                    "total_chapters": 0,
-                    "completed_chapters": 0,
-                    "total_tasks": 0,
-                    "completed_tasks": 0,
-                    "failed_tasks": 0,
-                    "skipped_tasks": 0,
+            now = time.time()
+            open_task_log(username)
+            self._runtime[username] = {
+                "thread": None,
+                "cancel_event": cancel_event,
+                "chaoxing": chaoxing,
+                "status": {
+                    "status": "running",
+                    "progress": 0,
+                    "total": 0,
+                    "current_course": "",
+                    "current_chapter": "",
+                    "current_task": "",
+                    "start_time": now,
+                    "stats": {
+                        "total_chapters": 0,
+                        "completed_chapters": 0,
+                        "total_tasks": 0,
+                        "completed_tasks": 0,
+                        "failed_tasks": 0,
+                        "skipped_tasks": 0,
+                    },
                 },
-            },
-            "details": {"courses": [], "active_jobs": {}},
-        }
-        self.progress.update(username, {
-            "status": "running",
-            "percent": 0,
-            "stats": self._runtime[username]["status"]["stats"],
-            "started_at": now,
-            "finished_at": None,
-        }, force=True)
+                "details": {"courses": [], "active_jobs": {}},
+            }
+            self.progress.update(username, {
+                "status": "running",
+                "percent": 0,
+                "stats": self._runtime[username]["status"]["stats"],
+                "started_at": now,
+                "finished_at": None,
+            }, force=True)
 
-        context = {
-            "task_id": username,
-            "session": chaoxing.session,
-            "ocr_config": build_ocr_config(effective["ocr_config"]),
-            "cancel_event": cancel_event,
-        }
-        thread = start_thread_with_context(
-            self._run_task,
-            args=(username, common_config, effective),
-            context=context,
-            daemon=True,
-        )
-        self._runtime[username]["thread"] = thread
+            context = {
+                "task_id": username,
+                "session": chaoxing.session,
+                "ocr_config": build_ocr_config(effective["ocr_config"]),
+                "cancel_event": cancel_event,
+            }
+            thread = start_thread_with_context(
+                self._run_task,
+                args=(username, common_config, effective),
+                context=context,
+                daemon=True,
+            )
+            self._runtime[username]["thread"] = thread
 
     def stop(self, username: str) -> bool:
         runtime = self._runtime.get(username)

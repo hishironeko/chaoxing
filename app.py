@@ -219,6 +219,8 @@ def account_courses(username):
     account = manager.accounts.get(username)
     if account is None:
         return jsonify({'status': False, 'msg': '账号不存在'}), 404
+    if manager.is_running(username):
+        return jsonify({'status': False, 'msg': '账号正在运行，无法重新登录获取课程'}), 409
     try:
         result = manager.fetch_courses(username, account['password'])
     except Exception as e:

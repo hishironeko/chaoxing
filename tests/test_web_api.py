@@ -151,6 +151,18 @@ def test_update_password_rejected_while_running(client, manager, monkeypatch):
     release.set()
 
 
+def test_fetch_courses_rejected_while_running(client, manager, monkeypatch):
+    monkeypatch.setattr(manager, "validate_account", lambda u, p: {"status": True})
+    client.post("/api/accounts", json={"username": "138", "password": "pw"})
+    release = threading.Event()
+    monkeypatch.setattr(manager, "_run_task", lambda username, c, e: release.wait(5))
+
+    client.post("/api/accounts/138/start")
+    assert client.get("/api/accounts/138/courses").status_code == 409
+
+    release.set()
+
+
 def test_logs_cursor(client, manager, monkeypatch):
     from loguru import logger
     monkeypatch.setattr(manager, "validate_account", lambda u, p: {"status": True})
