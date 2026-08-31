@@ -169,7 +169,7 @@ def init_config():
         return build_config_from_args(args)
 
 
-def init_chaoxing(common_config, tiku_config):
+def init_chaoxing(common_config, tiku_config, persist_cookies=True):
     """初始化超星实例"""
     username = common_config.get("username", "")
     password = common_config.get("password", "")
@@ -194,7 +194,7 @@ def init_chaoxing(common_config, tiku_config):
     ai_concurrency = tiku_config.get("ai_concurrency")
     
     # 实例化超星API
-    chaoxing = Chaoxing(account=account, tiku=tiku, query_delay=query_delay, ai_concurrency=ai_concurrency)
+    chaoxing = Chaoxing(account=account, tiku=tiku, query_delay=query_delay, ai_concurrency=ai_concurrency, persist_cookies=persist_cookies)
     
     return chaoxing
 

@@ -1,0 +1,211 @@
+import threading
+import time
+
+import pytest
+from loguru import logger
+
+from accounts_store import AccountsStore
+from api.task_context import get_cancel_event
+from progress_store import ProgressStore
+from task_manager import TaskAlreadyRunning, TaskManager
+
+
+def _make_manager(tmp_path, global_config=None):
+    accounts = AccountsStore(str(tmp_path / "accounts.json"))
+    progress = ProgressStore(str(tmp_path / "progress.json"))
+    return TaskManager(accounts, progress, config_provider=lambda: dict(global_config or {}))
+
+
+def _wait_until(predicate, timeout=5.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.05)
+    return predicate()
+
+
+def test_start_missing_account(tmp_path):
+    manager = _make_manager(tmp_path)
+
+    with pytest.raises(KeyError):
+        manager.start("nobody")
+
+
+def test_duplicate_start_rejected(tmp_path, monkeypatch):
+    manager = _make_manager(tmp_path)
+    manager.accounts.add("138", "pw")
+    release = threading.Event()
+
+    def blocking(username, common_config, effective):
+        release.wait(5)
+
+    monkeypatch.setattr(manager, "_run_task", blocking)
+
+    manager.start("138")
+    assert manager.is_running("138")
+
+    with pytest.raises(TaskAlreadyRunning):
+        manager.start("138")
+
+    release.set()
+
+
+def test_stop_cancels_running_task(tmp_path, monkeypatch):
+    manager = _make_manager(tmp_path)
+    manager.accounts.add("138", "pw")
+    observed = {}
+
+    def blocking(username, common_config, effective):
+        event = get_cancel_event()
+        event.wait(5)
+        observed["cancelled"] = event.is_set()
+        manager._runtime[username]["status"]["status"] = "cancelled"
+
+    monkeypatch.setattr(manager, "_run_task", blocking)
+
+    manager.start("138")
+    assert manager.stop("138") is True
+    assert _wait_until(lambda: not manager.is_running("138"))
+    assert observed["cancelled"] is True
+    assert manager.get_status("138")["status"] == "cancelled"
+
+
+def test_stop_idle_account_returns_false(tmp_path):
+    manager = _make_manager(tmp_path)
+    manager.accounts.add("138", "pw")
+
+    assert manager.stop("138") is False
+
+
+def test_get_status_falls_back_to_progress_store(tmp_path):
+    manager = _make_manager(tmp_path)
+    manager.progress.update("138", {"status": "completed", "percent": 100, "updated_at": 1.0})
+
+    snapshot = manager.get_status("138")
+
+    assert snapshot["status"] == "completed"
+    assert snapshot["percent"] == 100
+    assert manager.get_status("nobody") is None
+
+
+def test_logs_are_isolated_per_account(tmp_path, monkeypatch):
+    manager = _make_manager(tmp_path)
+    manager.accounts.add("138", "pw")
+    manager.accounts.add("139", "pw")
+
+    def logging_task(username, common_config, effective):
+        logger.info(f"来自账号 {username} 的日志")
+        manager._runtime[username]["status"]["status"] = "completed"
+
+    monkeypatch.setattr(manager, "_run_task", logging_task)
+
+    manager.start("138")
+    manager.start("139")
+    assert _wait_until(lambda: not manager.is_running("138") and not manager.is_running("139"))
+    logger.complete()
+
+    lines_138 = manager.get_logs("138")
+    lines_139 = manager.get_logs("139")
+
+    assert any("来自账号 138" in line["text"] for line in lines_138)
+    assert all("来自账号 139" not in line["text"] for line in lines_138)
+    assert any("来自账号 139" in line["text"] for line in lines_139)
+
+
+def test_start_all_starts_every_account(tmp_path, monkeypatch):
+    manager = _make_manager(tmp_path)
+    manager.accounts.add("138", "pw")
+    manager.accounts.add("139", "pw")
+    manager.start_stagger_range = (0.0, 0.01)
+    release = threading.Event()
+
+    def blocking(username, common_config, effective):
+        release.wait(5)
+
+    monkeypatch.setattr(manager, "_run_task", blocking)
+
+    manager.start_all()
+    assert _wait_until(lambda: manager.is_running("138") and manager.is_running("139"))
+
+    release.set()
+
+
+def test_validate_account_does_not_persist_cookies(tmp_path, monkeypatch):
+    manager = _make_manager(tmp_path)
+    created = {}
+
+    class FakeChaoxing:
+        def __init__(self, account=None, tiku=None, persist_cookies=True, **kwargs):
+            created["persist_cookies"] = persist_cookies
+            created["username"] = account.username
+
+        def login(self, login_with_cookies=False):
+            return {"status": True, "msg": "登录成功"}
+
+    monkeypatch.setattr("task_manager.Chaoxing", FakeChaoxing)
+    monkeypatch.setattr("task_manager.Tiku", lambda: None)
+
+    result = manager.validate_account("138", "pw")
+
+    assert result["status"] is True
+    assert created["persist_cookies"] is False
+    assert created["username"] == "138"
+
+
+def test_fetch_courses_returns_login_failure(tmp_path, monkeypatch):
+    manager = _make_manager(tmp_path)
+
+    class FakeChaoxing:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def login(self, login_with_cookies=False):
+            return {"status": False, "msg": "密码错误"}
+
+    monkeypatch.setattr("task_manager.Chaoxing", FakeChaoxing)
+    monkeypatch.setattr("task_manager.Tiku", lambda: None)
+
+    result = manager.fetch_courses("138", "bad")
+
+    assert result["status"] is False
+    assert result["msg"] == "密码错误"
+
+
+def test_start_writes_running_snapshot(tmp_path, monkeypatch):
+    manager = _make_manager(tmp_path)
+    manager.accounts.add("138", "pw")
+    release = threading.Event()
+
+    def blocking(username, common_config, effective):
+        release.wait(5)
+
+    monkeypatch.setattr(manager, "_run_task", blocking)
+
+    manager.start("138")
+
+    snapshot = manager.progress.get("138")
+    assert snapshot["status"] == "running"
+    assert snapshot["percent"] == 0
+
+    release.set()
+
+
+def test_effective_config_merges_override(tmp_path, monkeypatch):
+    manager = _make_manager(tmp_path, global_config={"speed": 1.0, "jobs": 4})
+    manager.accounts.add("138", "pw", override={"speed": 1.8, "jobs": 2})
+    captured = {}
+
+    def capturing(username, common_config, effective):
+        captured["common"] = common_config
+        captured["effective"] = effective
+
+    monkeypatch.setattr(manager, "_run_task", capturing)
+
+    manager.start("138")
+    _wait_until(lambda: not manager.is_running("138"))
+
+    assert captured["effective"]["speed"] == 1.8
+    assert captured["effective"]["jobs"] == 2
+    assert captured["common"]["speed"] == 1.8
+    assert captured["common"]["username"] == "138"

@@ -174,3 +174,6 @@ web/.vite/
 .agents/
 .qoder/
 skills-lock.json
+
+# Multi-account local data (plaintext accounts + progress snapshots)
+data/

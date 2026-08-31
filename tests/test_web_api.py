@@ -1,0 +1,208 @@
+import threading
+import time
+from collections import deque
+
+import pytest
+
+import app as app_module
+from accounts_store import AccountsStore
+from progress_store import ProgressStore
+from task_manager import TaskManager
+
+
+@pytest.fixture
+def manager(tmp_path):
+    accounts = AccountsStore(str(tmp_path / "accounts.json"))
+    progress = ProgressStore(str(tmp_path / "progress.json"))
+    return TaskManager(accounts, progress, config_provider=lambda: {})
+
+
+@pytest.fixture
+def client(manager, monkeypatch):
+    monkeypatch.setattr(app_module, "manager", manager)
+    monkeypatch.setattr(app_module, "_query_hits", {})
+    monkeypatch.setattr(app_module, "DELETE_STOP_TIMEOUT", 0.3)
+    app_module.app.config["TESTING"] = True
+    return app_module.app.test_client()
+
+
+def test_add_account_validates_login_first(client, manager, monkeypatch):
+    monkeypatch.setattr(manager, "validate_account", lambda u, p: {"status": False, "msg": "密码错误"})
+
+    resp = client.post("/api/accounts", json={"username": "138", "password": "bad"})
+
+    assert resp.status_code == 401
+    assert resp.get_json()["msg"] == "密码错误"
+    assert manager.accounts.get("138") is None
+
+
+def test_add_account_success_without_password_echo(client, manager, monkeypatch):
+    monkeypatch.setattr(manager, "validate_account", lambda u, p: {"status": True, "msg": "登录成功"})
+
+    resp = client.post("/api/accounts", json={"username": "138", "password": "pw", "note": "客户A"})
+
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert data["username"] == "138"
+    assert data["note"] == "客户A"
+    assert "password" not in data
+
+
+def test_add_duplicate_account_conflict(client, manager, monkeypatch):
+    monkeypatch.setattr(manager, "validate_account", lambda u, p: {"status": True})
+    client.post("/api/accounts", json={"username": "138", "password": "pw"})
+
+    resp = client.post("/api/accounts", json={"username": "138", "password": "pw"})
+
+    assert resp.status_code == 409
+
+
+def test_list_accounts_hides_password(client, manager, monkeypatch):
+    monkeypatch.setattr(manager, "validate_account", lambda u, p: {"status": True})
+    client.post("/api/accounts", json={"username": "138", "password": "pw"})
+
+    resp = client.get("/api/accounts")
+
+    assert resp.status_code == 200
+    entries = resp.get_json()["data"]
+    assert len(entries) == 1
+    assert "password" not in entries[0]
+    assert entries[0]["status"]["status"] == "idle"
+
+
+def test_duplicate_start_conflict(client, manager, monkeypatch):
+    monkeypatch.setattr(manager, "validate_account", lambda u, p: {"status": True})
+    client.post("/api/accounts", json={"username": "138", "password": "pw"})
+    release = threading.Event()
+    monkeypatch.setattr(manager, "_run_task", lambda username, c, e: release.wait(5))
+
+    assert client.post("/api/accounts/138/start").status_code == 200
+    assert client.post("/api/accounts/138/start").status_code == 409
+
+    release.set()
+
+
+def test_start_unknown_account_404(client):
+    assert client.post("/api/accounts/nobody/start").status_code == 404
+    assert client.get("/api/accounts/nobody/status").status_code == 404
+
+
+def test_stop_and_status_flow(client, manager, monkeypatch):
+    monkeypatch.setattr(manager, "validate_account", lambda u, p: {"status": True})
+    client.post("/api/accounts", json={"username": "138", "password": "pw"})
+    observed = {}
+
+    def blocking(username, common_config, effective):
+        from api.task_context import get_cancel_event
+        get_cancel_event().wait(5)
+        observed["cancelled"] = True
+        manager._runtime[username]["status"]["status"] = "cancelled"
+
+    monkeypatch.setattr(manager, "_run_task", blocking)
+
+    client.post("/api/accounts/138/start")
+    assert client.post("/api/accounts/138/stop").status_code == 200
+
+    deadline = time.time() + 5
+    while manager.is_running("138") and time.time() < deadline:
+        time.sleep(0.05)
+
+    assert observed.get("cancelled") is True
+    assert client.get("/api/accounts/138/status").get_json()["data"]["status"] == "cancelled"
+
+
+def test_delete_running_account_conflict(client, manager, monkeypatch):
+    monkeypatch.setattr(manager, "validate_account", lambda u, p: {"status": True})
+    client.post("/api/accounts", json={"username": "138", "password": "pw"})
+    release = threading.Event()
+    # 无视取消事件的“卡死”任务：停止后仍运行 → 删除必须 409
+    monkeypatch.setattr(manager, "_run_task", lambda username, c, e: release.wait(30))
+
+    client.post("/api/accounts/138/start")
+    assert client.delete("/api/accounts/138").status_code == 409
+    assert manager.accounts.get("138") is not None
+
+    release.set()
+
+
+def test_delete_idle_account_keeps_snapshot(client, manager, monkeypatch):
+    monkeypatch.setattr(manager, "validate_account", lambda u, p: {"status": True})
+    client.post("/api/accounts", json={"username": "138", "password": "pw"})
+    manager.progress.update("138", {"status": "completed", "percent": 100})
+
+    assert client.delete("/api/accounts/138").status_code == 200
+    assert manager.accounts.get("138") is None
+    assert manager.progress.get("138")["status"] == "completed"  # 快照保留
+
+
+def test_update_password_rejected_while_running(client, manager, monkeypatch):
+    monkeypatch.setattr(manager, "validate_account", lambda u, p: {"status": True})
+    client.post("/api/accounts", json={"username": "138", "password": "pw"})
+    release = threading.Event()
+    monkeypatch.setattr(manager, "_run_task", lambda username, c, e: release.wait(5))
+
+    client.post("/api/accounts/138/start")
+    resp = client.put("/api/accounts/138", json={"password": "new"})
+    assert resp.status_code == 409
+
+    # 备注仍可改
+    assert client.put("/api/accounts/138", json={"note": "新备注"}).status_code == 200
+
+    release.set()
+
+
+def test_logs_cursor(client, manager, monkeypatch):
+    from loguru import logger
+    monkeypatch.setattr(manager, "validate_account", lambda u, p: {"status": True})
+    client.post("/api/accounts", json={"username": "138", "password": "pw"})
+
+    def logging_task(username, common_config, effective):
+        logger.info("第一行日志")
+        logger.info("第二行日志")
+        manager._runtime[username]["status"]["status"] = "completed"
+
+    monkeypatch.setattr(manager, "_run_task", logging_task)
+    client.post("/api/accounts/138/start")
+
+    deadline = time.time() + 5
+    while manager.is_running("138") and time.time() < deadline:
+        time.sleep(0.05)
+    logger.complete()
+
+    resp = client.get("/api/accounts/138/logs")
+    payload = resp.get_json()["data"]
+    texts = [line["text"] for line in payload["lines"]]
+    assert any("第一行日志" in t for t in texts)
+    assert payload["cursor"] >= payload["lines"][-1]["seq"]
+
+    # 游标之后没有新日志
+    resp2 = client.get(f"/api/accounts/138/logs?after={payload['cursor']}")
+    assert resp2.get_json()["data"]["lines"] == []
+
+
+def test_query_progress_hit_and_miss_same_shape(client, manager):
+    manager.progress.update("13800001111", {"status": "completed", "percent": 100, "updated_at": 1.0})
+
+    hit = client.get("/api/query/progress?phone=13800001111").get_json()["data"]
+    miss = client.get("/api/query/progress?phone=19999999999").get_json()["data"]
+
+    assert set(hit.keys()) == set(miss.keys()) == {"status", "percent", "updated_at"}
+    assert hit["status"] == "completed"
+    assert hit["percent"] == 100
+    assert miss["status"] == "unknown"
+
+
+def test_query_progress_rate_limited(client):
+    for _ in range(10):
+        assert client.get("/api/query/progress?phone=138").status_code == 200
+
+    assert client.get("/api/query/progress?phone=138").status_code == 429
+
+
+def test_config_route_still_works(client, tmp_path, monkeypatch):
+    resp = client.get("/api/config")
+    assert resp.status_code == 200
+
+    resp = client.post("/api/config", json={"speed": 1.5})
+    assert resp.status_code == 200
+    assert client.get("/api/config").get_json()["data"]["speed"] == 1.5
