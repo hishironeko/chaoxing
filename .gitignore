@@ -167,3 +167,10 @@ get-pip.py
 web/node_modules/
 web/dist/
 web/.vite/
+# 排除 Python 模板 `lib/` 规则对前端源码目录的误伤
+!web/src/lib/
+
+# Agent skills (local installs, managed by npx skills)
+.agents/
+.qoder/
+skills-lock.json
