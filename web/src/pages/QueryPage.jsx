@@ -4,7 +4,7 @@ import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
 import { Search, Loader2, CheckCircle2, AlertCircle, Clock, StopCircle } from 'lucide-react';
 import api from '../api/axios';
-import { formatTimestamp, courseStatusInfoOf } from '../lib/status';
+import { formatTimestamp, courseStatusInfoOf, progressWidth } from '../lib/status';
 
 const QUERY_STATUS = {
   running: { text: '刷课进行中', color: 'text-blue-600', icon: Clock },
@@ -18,7 +18,12 @@ const CourseRow = ({ course }) => {
   const info = courseStatusInfoOf(course.status);
   const total = course.total_tasks || 0;
   const completed = course.completed_tasks || 0;
-  const width = total ? Math.min(100, (completed / total) * 100) : 0;
+  const width = progressWidth(completed, total);
+  const label = total
+    ? `${completed} / ${total} 个任务点`
+    : course.status === 'error'
+      ? '0 / 0 个任务点'
+      : '尚未开始';
 
   return (
     <div className="p-3 bg-white border border-gray-200 rounded-lg">
@@ -34,7 +39,7 @@ const CourseRow = ({ course }) => {
           />
         </div>
         <span className="text-xs text-muted-foreground flex-shrink-0 w-24 text-right">
-          {total ? `${completed} / ${total} 个任务点` : '尚未开始'}
+          {label}
         </span>
       </div>
     </div>

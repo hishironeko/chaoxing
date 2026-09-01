@@ -9,7 +9,7 @@ import {
   PlayCircle, StopCircle, ChevronRight, Save,
 } from 'lucide-react';
 import api from '../api/axios';
-import { maskPhone, statusInfoOf, errorMessageOf } from '../lib/status';
+import { maskPhone, statusInfoOf, errorMessageOf, progressWidth } from '../lib/status';
 
 const DEFAULT_SETTINGS = {
   speed: 1.0,
@@ -32,7 +32,7 @@ const AccountCard = ({ account, onStart, onStop, onDelete, busy }) => {
   const status = account.status || { status: 'idle' };
   const info = statusInfoOf(status.status);
   const { completed, total } = taskPointsOf(status);
-  const width = total ? Math.min(100, (completed / total) * 100) : 0;
+  const width = progressWidth(completed, total);
   const running = status.status === 'running';
 
   return (

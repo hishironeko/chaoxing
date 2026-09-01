@@ -37,3 +37,6 @@ export const formatTimestamp = (ts) => {
 
 export const errorMessageOf = (err, fallback = '请求失败') =>
   err?.response?.data?.msg || err?.message || fallback;
+
+export const progressWidth = (completed, total) =>
+  total ? Math.min(100, (completed / total) * 100) : 0;

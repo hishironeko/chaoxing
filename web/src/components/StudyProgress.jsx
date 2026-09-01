@@ -6,7 +6,7 @@ import {
   Activity, TrendingUp, Film, MonitorPlay, StopCircle,
 } from 'lucide-react';
 import api from '../api/axios';
-import { statusInfoOf, formatTimestamp } from '../lib/status';
+import { statusInfoOf, formatTimestamp, progressWidth } from '../lib/status';
 
 const TERMINAL_STATUSES = ['completed', 'error', 'cancelled', 'interrupted', 'idle'];
 
@@ -116,9 +116,7 @@ const StudyProgress = ({ username }) => {
     : Clock;
 
   const stats = taskStatus?.stats || {};
-  const percent = stats.total_tasks
-    ? Math.min(100, Math.round((stats.completed_tasks / stats.total_tasks) * 100))
-    : 0;
+  const percent = progressWidth(stats.completed_tasks || 0, stats.total_tasks || 0);
 
   const formatTime = (seconds) => {
     const m = Math.floor(seconds / 60);
