@@ -21,6 +21,15 @@ export const STATUS_INFO = {
 
 export const statusInfoOf = (status) => STATUS_INFO[status] || STATUS_INFO.unknown;
 
+export const COURSE_STATUS_INFO = {
+  pending: { text: '排队中', color: 'text-gray-500', badge: 'bg-gray-100 text-gray-600' },
+  running: { text: '进行中', color: 'text-blue-600', badge: 'bg-blue-100 text-blue-700' },
+  completed: { text: '已完成', color: 'text-green-600', badge: 'bg-green-100 text-green-700' },
+  error: { text: '异常', color: 'text-red-600', badge: 'bg-red-100 text-red-700' },
+};
+
+export const courseStatusInfoOf = (status) => COURSE_STATUS_INFO[status] || COURSE_STATUS_INFO.pending;
+
 export const formatTimestamp = (ts) => {
   if (!ts) return '-';
   return new Date(ts * 1000).toLocaleString('zh-CN');

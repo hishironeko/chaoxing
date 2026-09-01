@@ -20,16 +20,19 @@ const DEFAULT_SETTINGS = {
   ocr_config: {},
 };
 
-const percentOf = (status) => {
+const taskPointsOf = (status) => {
   const stats = status?.stats;
-  if (!stats || !stats.total_tasks) return 0;
-  return Math.min(100, Math.round((stats.completed_tasks / stats.total_tasks) * 100));
+  return {
+    completed: stats?.completed_tasks || 0,
+    total: stats?.total_tasks || 0,
+  };
 };
 
 const AccountCard = ({ account, onStart, onStop, onDelete, busy }) => {
   const status = account.status || { status: 'idle' };
   const info = statusInfoOf(status.status);
-  const percent = percentOf(status);
+  const { completed, total } = taskPointsOf(status);
+  const width = total ? Math.min(100, (completed / total) * 100) : 0;
   const running = status.status === 'running';
 
   return (
@@ -54,13 +57,13 @@ const AccountCard = ({ account, onStart, onStop, onDelete, busy }) => {
 
         <div className="mb-3">
           <div className="flex justify-between text-xs text-muted-foreground mb-1">
-            <span>进度</span>
-            <span>{percent}%</span>
+            <span>任务点</span>
+            <span>{total ? `${completed} / ${total}` : '尚未开始'}</span>
           </div>
           <div className="w-full bg-gray-200 rounded-full h-2 overflow-hidden">
             <div
               className="bg-gradient-to-r from-blue-500 to-indigo-500 h-full transition-all duration-500"
-              style={{ width: `${percent}%` }}
+              style={{ width: `${width}%` }}
             />
           </div>
         </div>

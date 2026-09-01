@@ -4,7 +4,7 @@ import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
 import { Search, Loader2, CheckCircle2, AlertCircle, Clock, StopCircle } from 'lucide-react';
 import api from '../api/axios';
-import { formatTimestamp } from '../lib/status';
+import { formatTimestamp, courseStatusInfoOf } from '../lib/status';
 
 const QUERY_STATUS = {
   running: { text: '刷课进行中', color: 'text-blue-600', icon: Clock },
@@ -12,6 +12,33 @@ const QUERY_STATUS = {
   error: { text: '任务遇到问题，处理中', color: 'text-red-600', icon: AlertCircle },
   cancelled: { text: '任务已暂停', color: 'text-orange-600', icon: StopCircle },
   interrupted: { text: '任务临时中断，处理中', color: 'text-yellow-600', icon: Clock },
+};
+
+const CourseRow = ({ course }) => {
+  const info = courseStatusInfoOf(course.status);
+  const total = course.total_tasks || 0;
+  const completed = course.completed_tasks || 0;
+  const width = total ? Math.min(100, (completed / total) * 100) : 0;
+
+  return (
+    <div className="p-3 bg-white border border-gray-200 rounded-lg">
+      <div className="flex items-center justify-between mb-2">
+        <span className="font-medium text-gray-900 text-sm truncate mr-2">{course.title}</span>
+        <span className={`text-xs px-2 py-0.5 rounded-full flex-shrink-0 ${info.badge}`}>{info.text}</span>
+      </div>
+      <div className="flex items-center space-x-3">
+        <div className="flex-1 bg-gray-100 rounded-full h-2 overflow-hidden">
+          <div
+            className={`h-full transition-all duration-500 ${course.status === 'error' ? 'bg-red-400' : 'bg-gradient-to-r from-blue-500 to-indigo-500'}`}
+            style={{ width: `${width}%` }}
+          />
+        </div>
+        <span className="text-xs text-muted-foreground flex-shrink-0 w-24 text-right">
+          {total ? `${completed} / ${total} 个任务点` : '尚未开始'}
+        </span>
+      </div>
+    </div>
+  );
 };
 
 const QueryPage = () => {
@@ -44,14 +71,14 @@ const QueryPage = () => {
   };
 
   const info = result ? QUERY_STATUS[result.status] : null;
-  const percent = result?.percent || 0;
+  const courses = result?.courses || [];
 
   return (
     <div className="p-6">
       <div className="max-w-xl mx-auto">
         <div className="text-center mb-8 mt-6">
           <h1 className="text-3xl font-bold text-gray-900">刷课进度查询</h1>
-          <p className="text-muted-foreground mt-2">输入你的账号手机号，查询当前刷课进度</p>
+          <p className="text-muted-foreground mt-2">输入你的账号手机号，查询每门课程的刷课进度</p>
         </div>
 
         <Card>
@@ -60,7 +87,7 @@ const QueryPage = () => {
               <Search className="mr-2 h-5 w-5" />
               查询进度
             </CardTitle>
-            <CardDescription>仅显示进度百分比与状态，不会展示课程等隐私信息</CardDescription>
+            <CardDescription>按课程展示已完成的任务点数，排队中的课程尚未开始计数</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="flex space-x-2">
@@ -99,18 +126,14 @@ const QueryPage = () => {
                     </p>
                   </div>
                 </div>
-                <div>
-                  <div className="flex justify-between text-sm mb-1">
-                    <span className="text-muted-foreground">完成进度</span>
-                    <span className="font-bold text-gray-900">{percent}%</span>
+
+                {courses.length > 0 && (
+                  <div className="space-y-2">
+                    {courses.map((course, idx) => (
+                      <CourseRow key={`${course.title}-${idx}`} course={course} />
+                    ))}
                   </div>
-                  <div className="w-full bg-white/70 rounded-full h-3 overflow-hidden">
-                    <div
-                      className="bg-gradient-to-r from-blue-500 to-indigo-500 h-full transition-all duration-500"
-                      style={{ width: `${Math.min(percent, 100)}%` }}
-                    />
-                  </div>
-                </div>
+                )}
               </div>
             )}
           </CardContent>

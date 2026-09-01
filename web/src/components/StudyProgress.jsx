@@ -177,8 +177,10 @@ const StudyProgress = ({ username }) => {
           <CardContent className="pt-6">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm font-medium text-muted-foreground">完成率</p>
-                <p className="text-2xl font-bold text-gray-900 mt-1">{percent}%</p>
+                <p className="text-sm font-medium text-muted-foreground">任务点</p>
+                <p className="text-2xl font-bold text-gray-900 mt-1">
+                  {stats.completed_tasks || 0} / {stats.total_tasks || 0}
+                </p>
               </div>
               <TrendingUp className="h-8 w-8 text-orange-500" />
             </div>
@@ -197,9 +199,9 @@ const StudyProgress = ({ username }) => {
             <CardContent className="space-y-4">
               <div>
                 <div className="flex justify-between text-sm mb-2">
-                  <span className="text-muted-foreground">整体进度</span>
+                  <span className="text-muted-foreground">任务点进度</span>
                   <span className="font-semibold">
-                    {taskStatus?.progress || 0} / {taskStatus?.total || 0} 课程
+                    {stats.completed_tasks || 0} / {stats.total_tasks || 0} 个任务点
                   </span>
                 </div>
                 <div className="w-full bg-gray-200 rounded-full h-3 overflow-hidden">
@@ -317,7 +319,9 @@ const StudyProgress = ({ username }) => {
                         <div className="flex items-center space-x-2">
                           {course.chapters && course.chapters.length > 0 && (
                             <span className="text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded">
-                              {course.chapters.filter((c) => c.has_finished).length} / {course.chapters.length} 章节
+                              {course.chapters.filter((c) => c.has_finished).reduce((sum, c) => sum + (c.jobCount || 1), 0)}
+                              {' / '}
+                              {course.chapters.reduce((sum, c) => sum + (c.jobCount || 1), 0)} 任务点
                             </span>
                           )}
                           {expandedCourses.has(course.id) ? (
