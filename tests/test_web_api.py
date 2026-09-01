@@ -193,15 +193,47 @@ def test_logs_cursor(client, manager, monkeypatch):
 
 
 def test_query_progress_hit_and_miss_same_shape(client, manager):
-    manager.progress.update("13800001111", {"status": "completed", "percent": 100, "updated_at": 1.0})
+    courses = [
+        {"title": "课程一", "status": "completed", "completed_tasks": 5, "total_tasks": 5},
+        {"title": "课程二", "status": "pending", "completed_tasks": 0, "total_tasks": 0},
+    ]
+    manager.progress.update("13800001111", {
+        "status": "completed",
+        "percent": 100,
+        "updated_at": 1.0,
+        "stats": {"completed_tasks": 5, "total_tasks": 5},
+        "courses": courses,
+    })
 
     hit = client.get("/api/query/progress?phone=13800001111").get_json()["data"]
     miss = client.get("/api/query/progress?phone=19999999999").get_json()["data"]
 
-    assert set(hit.keys()) == set(miss.keys()) == {"status", "percent", "updated_at"}
+    expected_keys = {"status", "percent", "updated_at", "completed", "total", "courses"}
+    assert set(hit.keys()) == set(miss.keys()) == expected_keys
     assert hit["status"] == "completed"
     assert hit["percent"] == 100
+    assert hit["completed"] == 5
+    assert hit["total"] == 5
+    assert hit["courses"] == courses
     assert miss["status"] == "unknown"
+    assert miss["completed"] == 0
+    assert miss["total"] == 0
+    assert miss["courses"] == []
+
+
+def test_query_progress_legacy_snapshot_without_courses(client, manager):
+    manager.progress.update("13800001111", {
+        "status": "running",
+        "percent": 40.0,
+        "updated_at": 1.0,
+        "stats": {"completed_tasks": 2, "total_tasks": 5},
+    })
+
+    data = client.get("/api/query/progress?phone=13800001111").get_json()["data"]
+
+    assert data["completed"] == 2
+    assert data["total"] == 5
+    assert data["courses"] == []
 
 
 def test_query_progress_rate_limited(client):

@@ -246,3 +246,115 @@ def test_effective_config_merges_override(tmp_path, monkeypatch):
     assert captured["effective"]["jobs"] == 2
     assert captured["common"]["speed"] == 1.8
     assert captured["common"]["username"] == "138"
+
+
+class _FakeNotification:
+    def config_set(self, cfg):
+        pass
+
+    def get_notification_from_config(self):
+        return self
+
+    def init_notification(self):
+        pass
+
+    def send(self, msg):
+        pass
+
+
+def _stub_run_env(monkeypatch, fake_chaoxing, process_course):
+    import api.notification
+    import main as main_module
+
+    monkeypatch.setattr(main_module, "init_chaoxing", lambda *a, **k: fake_chaoxing)
+    monkeypatch.setattr(main_module, "filter_courses", lambda courses, selected: courses)
+    monkeypatch.setattr(main_module, "process_course", process_course)
+    monkeypatch.setattr(api.notification, "Notification", _FakeNotification)
+
+
+def test_snapshot_contains_per_course_task_points(tmp_path, monkeypatch):
+    manager = _make_manager(tmp_path)
+    manager.accounts.add("138", "pw")
+
+    courses = [
+        {"courseId": "c1", "clazzId": "z1", "cpi": "p1", "title": "课程一"},
+        {"courseId": "c2", "clazzId": "z2", "cpi": "p2", "title": "课程二"},
+    ]
+    points = {
+        "c1": [
+            {"id": "pt1", "title": "第一章", "has_finished": True, "jobCount": 2},
+            {"id": "pt2", "title": "第二章", "has_finished": False, "jobCount": 3},
+        ],
+        "c2": [
+            {"id": "pt3", "title": "第一章", "has_finished": False, "jobCount": 1},
+        ],
+    }
+
+    class FakeChaoxing:
+        session = object()
+
+        def login(self, login_with_cookies=False):
+            return {"status": True, "msg": "ok"}
+
+        def get_course_list(self):
+            return courses
+
+        def get_course_point(self, course_id, clazz_id, cpi):
+            return {"points": points.get(course_id, [])}
+
+    def process_course(chaoxing, course, common_config):
+        if course["courseId"] == "c1":
+            common_config["chapter_done_callback"](course, {"id": "pt2", "title": "第二章"})
+
+    _stub_run_env(monkeypatch, FakeChaoxing(), process_course)
+
+    manager.start("138")
+    assert _wait_until(lambda: not manager.is_running("138"))
+
+    snapshot = manager.progress.get("138")
+    assert snapshot["status"] == "completed"
+    assert snapshot["courses"] == [
+        {"title": "课程一", "status": "completed", "completed_tasks": 5, "total_tasks": 5},
+        {"title": "课程二", "status": "completed", "completed_tasks": 0, "total_tasks": 1},
+    ]
+    assert snapshot["stats"]["completed_tasks"] == 5
+    assert snapshot["stats"]["total_tasks"] == 6
+
+
+def test_snapshot_lists_queued_courses_before_processing(tmp_path, monkeypatch):
+    manager = _make_manager(tmp_path)
+    manager.accounts.add("138", "pw")
+
+    courses = [
+        {"courseId": "c1", "clazzId": "z1", "cpi": "p1", "title": "课程一"},
+        {"courseId": "c2", "clazzId": "z2", "cpi": "p2", "title": "课程二"},
+    ]
+    release = threading.Event()
+
+    class FakeChaoxing:
+        session = object()
+
+        def login(self, login_with_cookies=False):
+            return {"status": True, "msg": "ok"}
+
+        def get_course_list(self):
+            return courses
+
+        def get_course_point(self, course_id, clazz_id, cpi):
+            return {"points": []}
+
+    def blocking_course(chaoxing, course, common_config):
+        release.wait(5)
+
+    _stub_run_env(monkeypatch, FakeChaoxing(), blocking_course)
+
+    manager.start("138")
+    assert _wait_until(lambda: manager.is_running("138"))
+    assert _wait_until(lambda: (manager.progress.get("138") or {}).get("courses"))
+
+    snapshot = manager.progress.get("138")
+    assert [c["title"] for c in snapshot["courses"]] == ["课程一", "课程二"]
+    assert snapshot["courses"][1]["status"] == "pending"
+    assert snapshot["courses"][1]["total_tasks"] == 0
+
+    release.set()

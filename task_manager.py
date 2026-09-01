@@ -216,6 +216,17 @@ class TaskManager:
             stats = status["stats"]
             total = stats.get("total_tasks") or 0
             percent = round(stats.get("completed_tasks", 0) / total * 100, 1) if total else 0.0
+            courses = []
+            for course_detail in details["courses"]:
+                chapters = course_detail.get("chapters", [])
+                courses.append({
+                    "title": course_detail.get("title", ""),
+                    "status": course_detail.get("status", "pending"),
+                    "completed_tasks": sum(
+                        ch.get("jobCount", 1) for ch in chapters if ch.get("has_finished")
+                    ),
+                    "total_tasks": sum(ch.get("jobCount", 1) for ch in chapters),
+                })
             self.progress.update(username, {
                 "status": status["status"],
                 "percent": percent,
@@ -224,6 +235,7 @@ class TaskManager:
                 "finished_at": status.get("finished_at"),
                 "course": status.get("current_course", ""),
                 "chapter": status.get("current_chapter", ""),
+                "courses": courses,
             }, force=force)
 
         def update_video_progress(course, job, current_time, duration):
@@ -305,6 +317,8 @@ class TaskManager:
                     "start_time": None,
                     "end_time": None,
                 })
+
+            flush_progress(force=True)  # 课程清单已定，先落盘让排队课程尽早可查
 
             for idx, course in enumerate(course_task):
                 if is_cancelled():

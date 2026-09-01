@@ -253,13 +253,18 @@ def query_progress():
     snapshot = manager.progress.get(phone) if phone else None
     # 命中与未命中返回同构字段，防止账号枚举
     if snapshot:
+        stats = snapshot.get('stats') or {}
         data = {
             'status': snapshot.get('status', 'unknown'),
             'percent': snapshot.get('percent', 0),
             'updated_at': snapshot.get('updated_at'),
+            'completed': stats.get('completed_tasks', 0),
+            'total': stats.get('total_tasks', 0),
+            'courses': snapshot.get('courses', []),
         }
     else:
-        data = {'status': 'unknown', 'percent': 0, 'updated_at': None}
+        data = {'status': 'unknown', 'percent': 0, 'updated_at': None,
+                'completed': 0, 'total': 0, 'courses': []}
     return jsonify({'status': True, 'data': data})
 
 
