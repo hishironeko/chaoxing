@@ -103,6 +103,53 @@ def _make_processor():
     )
 
 
+def test_worker_exception_does_not_leak_task_accounting(monkeypatch):
+    def _raising(*args, **kwargs):
+        raise RuntimeError("HTTPSConnectionPool: Max retries exceeded")
+
+    monkeypatch.setattr(main, "process_chapter", _raising)
+
+    processor = _make_processor()
+    processor.max_tries = 1  # 失败即销账，不进重试队列
+    task = ChapterTask(index=0, point={"title": "第0章"})
+    processor.task_queue.put(task)
+
+    threading.Thread(target=processor.worker_thread, daemon=True).start()
+
+    deadline = time.time() + 3
+    while processor.task_queue.unfinished_tasks > 0 and time.time() < deadline:
+        time.sleep(0.05)
+
+    # worker 带着未销账的任务死掉，run() 的等待就永远结束不了
+    assert processor.task_queue.unfinished_tasks == 0
+    assert task.result is ChapterResult.ERROR
+    assert task in processor.failed_tasks
+
+
+def test_run_returns_on_cancel_despite_leaked_accounting(monkeypatch):
+    event = threading.Event()
+    processor = _make_processor()
+    processor.task_queue.put(ChapterTask(index=0, point={"title": "第0章"}))
+    processor.task_queue.get()  # 模拟 worker 取出任务后死掉、未销账
+    monkeypatch.setattr(processor, "worker_thread", lambda: None)
+    monkeypatch.setattr(processor, "retry_thread", lambda: None)
+
+    done = threading.Event()
+
+    def _run():
+        token = TASK_CONTEXT.set({"cancel_event": event})
+        try:
+            processor.run()
+        finally:
+            TASK_CONTEXT.reset(token)
+        done.set()
+
+    event.set()  # 停止指令
+    threading.Thread(target=_run, daemon=True).start()
+
+    assert done.wait(3), "run() 未在取消后返回：join 在账目泄漏时永久阻塞"
+
+
 def test_worker_drains_queue_on_cancel(cancelled_context, monkeypatch):
     def _exploding_process_chapter(*args, **kwargs):
         raise AssertionError("已取消时不应再处理章节")

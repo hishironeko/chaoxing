@@ -156,6 +156,27 @@ def test_dead_task_thread_is_reconciled_to_interrupted(tmp_path, monkeypatch):
     assert manager.progress.get("138")["status"] == "interrupted"
 
 
+def test_get_status_keeps_running_before_thread_assigned(tmp_path):
+    manager = _make_manager(tmp_path)
+    manager.accounts.add("138", "pw")
+
+    # start() 持锁期间先写入 thread=None，落盘后才赋线程；轮询可能读到这个中间态
+    manager._runtime["138"] = {
+        "thread": None,
+        "cancel_event": threading.Event(),
+        "chaoxing": None,
+        "status": {"status": "running", "stats": {}},
+        "details": {"courses": [], "active_jobs": {}},
+    }
+    manager.progress.update(
+        "138", {"status": "running", "percent": 0, "finished_at": None}, force=True
+    )
+
+    # thread=None 是「启动中」而非「已退出」，误对账会让 is_running 恒假、防顶号守卫失效
+    assert manager.get_status("138")["status"] == "running"
+    assert manager.progress.get("138")["status"] == "running"
+
+
 def test_get_status_falls_back_to_progress_store(tmp_path):
     manager = _make_manager(tmp_path)
     manager.progress.update("138", {"status": "completed", "percent": 100, "updated_at": 1.0})

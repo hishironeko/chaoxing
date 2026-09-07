@@ -300,11 +300,16 @@ class JobProcessor:
 
         start_thread_with_context(self.retry_thread, daemon=True)
 
-        self.task_queue.join()
+        # join() 不检查取消也没有超时：账目一旦泄漏就永久阻塞，停止指令也出不来
+        while self.task_queue.unfinished_tasks > 0:
+            if is_cancelled():
+                self._drain_on_cancel()
+                return
+            time.sleep(0.3)
         time.sleep(0.5)
 
     def _drain_on_cancel(self):
-        """取消时清空两个队列并补齐 task_done 记账，让 run() 的 join 快速返回"""
+        """取消时清空两个队列并补齐 task_done 记账，让 run() 的等待尽快结束"""
         while True:
             drained = False
             while True:
@@ -349,7 +354,12 @@ class JobProcessor:
                 return
 
             # 处理单个章节，并在需要时通过 config 中的回调上报章节完成进度
-            task.result = process_chapter(self.chaoxing, self.course, task.point, self.speed, self.config)
+            try:
+                task.result = process_chapter(self.chaoxing, self.course, task.point, self.speed, self.config)
+            except Exception as exc:
+                # 异常若逃出 worker，线程会带着未销账的任务死掉，run() 的等待将永远结束不了
+                logger.error(f"章节处理异常 {task.point.get('title', '')}: {exc}")
+                task.result = ChapterResult.ERROR
 
             if task.result is ChapterResult.CANCELLED:
                 self.task_queue.task_done()
