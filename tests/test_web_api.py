@@ -163,6 +163,52 @@ def test_fetch_courses_rejected_while_running(client, manager, monkeypatch):
     release.set()
 
 
+def test_fetch_courses_still_rejected_while_stopping(client, manager, monkeypatch):
+    monkeypatch.setattr(manager, "validate_account", lambda u, p: {"status": True})
+    client.post("/api/accounts", json={"username": "138", "password": "pw"})
+    wind_down = threading.Event()
+
+    def blocking(username, common_config, effective):
+        from api.task_context import get_cancel_event
+        get_cancel_event().wait(5)
+        wind_down.wait(5)
+
+    monkeypatch.setattr(manager, "_run_task", blocking)
+
+    client.post("/api/accounts/138/start")
+    deadline = time.time() + 5
+    while not manager.is_running("138") and time.time() < deadline:
+        time.sleep(0.05)
+
+    client.post("/api/accounts/138/stop")
+    # 已点停止但线程仍占用会话：状态显示停止中，重新登录拉课程仍须拒绝
+    assert client.get("/api/accounts/138/status").get_json()["data"]["status"] == "stopping"
+    assert client.get("/api/accounts/138/courses").status_code == 409
+
+    wind_down.set()
+
+
+def test_courses_allowed_after_thread_died_without_finalizing(client, manager, monkeypatch):
+    monkeypatch.setattr(manager, "validate_account", lambda u, p: {"status": True})
+    client.post("/api/accounts", json={"username": "138", "password": "pw"})
+    monkeypatch.setattr(manager, "_run_task", lambda username, c, e: None)
+    monkeypatch.setattr(
+        manager, "fetch_courses",
+        lambda u, p: {"status": True, "data": [{"courseId": "c1", "title": "课程一"}]},
+    )
+
+    client.post("/api/accounts/138/start")
+    deadline = time.time() + 5
+    while manager._runtime["138"]["thread"].is_alive() and time.time() < deadline:
+        time.sleep(0.05)
+
+    # 前端按状态决定是否禁用「刷新课程」，对账后必须不再是 running
+    assert client.get("/api/accounts/138/status").get_json()["data"]["status"] == "interrupted"
+    response = client.get("/api/accounts/138/courses")
+    assert response.status_code == 200
+    assert response.get_json()["data"] == [{"courseId": "c1", "title": "课程一"}]
+
+
 def test_logs_cursor(client, manager, monkeypatch):
     from loguru import logger
     monkeypatch.setattr(manager, "validate_account", lambda u, p: {"status": True})

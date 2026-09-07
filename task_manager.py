@@ -66,9 +66,30 @@ class TaskManager:
 
     def get_status(self, username: str) -> dict | None:
         runtime = self._runtime.get(username)
-        if runtime is not None:
-            return dict(runtime["status"])
-        return self.progress.get(username)
+        if runtime is None:
+            return self.progress.get(username)
+
+        status = dict(runtime["status"])
+        if status.get("status") != "running":
+            return status
+
+        thread = runtime.get("thread")
+        if thread and thread.is_alive():
+            if runtime["cancel_event"].is_set():
+                status["status"] = "stopping"  # 停止指令已发出，线程仍在收尾
+            return status
+
+        # 线程已退出却没走到收尾：对账为意外中断，否则前端会永远认为任务在运行，
+        # 既禁用「刷新课程」，又让 stop() 因 is_running 为假变成空操作
+        finished_at = time.time()
+        runtime["status"]["status"] = "interrupted"
+        runtime["status"]["finished_at"] = finished_at
+        logger.warning(f"账号 {username} 任务线程已退出但状态仍为运行中，已对账为意外中断")
+        snapshot = self.progress.get(username) or {}
+        snapshot["status"] = "interrupted"
+        snapshot.setdefault("finished_at", finished_at)
+        self.progress.update(username, snapshot, force=True)
+        return dict(runtime["status"])
 
     def get_details(self, username: str) -> dict | None:
         runtime = self._runtime.get(username)

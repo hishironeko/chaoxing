@@ -115,6 +115,47 @@ def test_stop_idle_account_returns_false(tmp_path):
     assert manager.stop("138") is False
 
 
+def test_status_reports_stopping_while_task_winds_down(tmp_path, monkeypatch):
+    manager = _make_manager(tmp_path)
+    manager.accounts.add("138", "pw")
+    wind_down = threading.Event()
+
+    def blocking(username, common_config, effective):
+        get_cancel_event().wait(5)
+        wind_down.wait(5)  # 收到停止指令后仍在收尾
+
+    monkeypatch.setattr(manager, "_run_task", blocking)
+
+    manager.start("138")
+    assert _wait_until(lambda: manager.is_running("138"))
+    assert manager.get_status("138")["status"] == "running"
+
+    assert manager.stop("138") is True
+    assert manager.get_status("138")["status"] == "stopping"
+    # 线程仍占用会话，运行守卫必须继续生效，否则重新登录会顶号
+    assert manager.is_running("138") is True
+    assert manager.stop("138") is True  # 重复停止不该报「当前没有运行中的任务」
+
+    wind_down.set()
+
+
+def test_dead_task_thread_is_reconciled_to_interrupted(tmp_path, monkeypatch):
+    manager = _make_manager(tmp_path)
+    manager.accounts.add("138", "pw")
+
+    # 线程异常退出且没走到收尾，原始状态卡在 running
+    monkeypatch.setattr(manager, "_run_task", lambda username, common_config, effective: None)
+
+    manager.start("138")
+    assert _wait_until(lambda: not manager._runtime["138"]["thread"].is_alive())
+    assert manager._runtime["138"]["status"]["status"] == "running"
+
+    assert manager.get_status("138")["status"] == "interrupted"
+    assert manager.is_running("138") is False
+    # 快照必须同步纠正，否则客户查询页与服务重启后仍显示运行中
+    assert manager.progress.get("138")["status"] == "interrupted"
+
+
 def test_get_status_falls_back_to_progress_store(tmp_path):
     manager = _make_manager(tmp_path)
     manager.progress.update("138", {"status": "completed", "percent": 100, "updated_at": 1.0})
