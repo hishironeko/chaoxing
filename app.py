@@ -315,13 +315,42 @@ def serve_static(path):
     return jsonify({'status': False, 'msg': '前端未构建'}), 404
 
 
+DEFAULT_PORT = 5000
+
+
+def resolve_port() -> int:
+    """按 CHAOXING_PORT → PORT → 默认值解析监听端口。
+
+    非法值直接抛错而不静默回落到 5000：端口配错时静默换端口会让人以为服务没起来。
+    macOS 的 5000 常被 AirPlay 接收器占用，此时设 CHAOXING_PORT 换个端口即可。
+    """
+    for name in ("CHAOXING_PORT", "PORT"):
+        raw = (os.environ.get(name) or "").strip()
+        if not raw:
+            continue
+        try:
+            port = int(raw)
+        except ValueError:
+            raise ValueError(f"{name}={raw!r} 不是合法端口号") from None
+        if not 1 <= port <= 65535:
+            raise ValueError(f"{name}={port} 超出端口范围 1-65535")
+        return port
+    return DEFAULT_PORT
+
+
 if __name__ == "__main__":
+    try:
+        port = resolve_port()
+    except ValueError as exc:
+        logger.error(f"端口配置错误: {exc}")
+        sys.exit(1)
+
     if os.path.exists(STATIC_DIR):
         logger.info(f"检测到前端构建，将提供静态文件服务: {STATIC_DIR}")
-        logger.info("请在浏览器中打开: http://localhost:5000")
+        logger.info(f"请在浏览器中打开: http://localhost:{port}")
     else:
         logger.info("未检测到前端构建，仅提供 API 服务")
-        logger.info("前端开发模式请访问: http://localhost:5173")
+        logger.info("前端开发模式请访问: http://localhost:3000")
 
     # use_reloader=False 避免热重载导致后台线程崩溃
-    app.run(host='0.0.0.0', port=5000, debug=True, use_reloader=False)
+    app.run(host='0.0.0.0', port=port, debug=True, use_reloader=False)

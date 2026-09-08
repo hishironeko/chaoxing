@@ -296,3 +296,48 @@ def test_config_route_still_works(client, tmp_path, monkeypatch):
     resp = client.post("/api/config", json={"speed": 1.5})
     assert resp.status_code == 200
     assert client.get("/api/config").get_json()["data"]["speed"] == 1.5
+
+
+def test_port_defaults_to_5000(monkeypatch):
+    monkeypatch.delenv("CHAOXING_PORT", raising=False)
+    monkeypatch.delenv("PORT", raising=False)
+
+    assert app_module.resolve_port() == 5000
+
+
+def test_port_reads_chaoxing_port(monkeypatch):
+    monkeypatch.setenv("CHAOXING_PORT", "8080")
+    monkeypatch.delenv("PORT", raising=False)
+
+    assert app_module.resolve_port() == 8080
+
+
+def test_port_falls_back_to_port_env(monkeypatch):
+    monkeypatch.delenv("CHAOXING_PORT", raising=False)
+    monkeypatch.setenv("PORT", "9000")
+
+    assert app_module.resolve_port() == 9000
+
+
+def test_chaoxing_port_wins_over_port_env(monkeypatch):
+    monkeypatch.setenv("CHAOXING_PORT", "8080")
+    monkeypatch.setenv("PORT", "9000")
+
+    assert app_module.resolve_port() == 8080
+
+
+def test_blank_port_env_is_treated_as_unset(monkeypatch):
+    # .env 里写了 CHAOXING_PORT= 却没给值时不该报错，按未设置处理
+    monkeypatch.setenv("CHAOXING_PORT", "  ")
+    monkeypatch.delenv("PORT", raising=False)
+
+    assert app_module.resolve_port() == 5000
+
+
+@pytest.mark.parametrize("bad", ["abc", "0", "-1", "70000", "80.5"])
+def test_invalid_port_raises(monkeypatch, bad):
+    monkeypatch.setenv("CHAOXING_PORT", bad)
+    monkeypatch.delenv("PORT", raising=False)
+
+    with pytest.raises(ValueError):
+        app_module.resolve_port()

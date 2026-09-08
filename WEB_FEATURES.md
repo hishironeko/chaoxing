@@ -81,7 +81,8 @@
 
 - 前端：React 18 + Vite 5 + TailwindCSS 3 + Axios + Lucide 图标
 - 后端：Flask + Flask-CORS + Threading + Loguru（按任务路由日志）
-- 测试：`uv run pytest`（81 个，全部对超星接口打桩）
+- 端口：默认 5000，可用 `CHAOXING_PORT`（或 `PORT`）环境变量覆盖，详见 `deploy/README.md`
+- 测试：`uv run pytest`（91 个，全部对超星接口打桩）
 
 ---
 
