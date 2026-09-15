@@ -19,7 +19,7 @@ from urllib3 import disable_warnings, exceptions
 from api.answer_check import *
 from api.logger import logger
 from api.decode import _ocr_image_to_text, ENABLE_LOCAL_OCR
-from api.ai_answer import AnswerQuestion, match_answer_to_options
+from api.ai_answer import AIAnswerService, AIConfig, AnswerQuestion, match_answer_to_options
 
 
 def _strip_json_block(md_str: str) -> str:
@@ -291,6 +291,10 @@ class Tiku:
 
         # 调用自定义题库初始化
         self._init_tiku()
+        if self.__class__.__name__ not in {"AI", "SiliconFlow"}:
+            ai_config = AIConfig.from_mapping(conf)
+            if ai_config.enabled:
+                self._ai_fallback = AIAnswerService(ai_config)
 
     def _init_tiku(self):
         # 仅用于题库初始化, 例如配置token, 交由自定义题库完成
@@ -352,6 +356,14 @@ class Tiku:
             logger.info("[Answer] source=question_bank status=invalid")
         else:
             logger.info("[Answer] source=question_bank status=invalid")
+
+        if self._ai_fallback:
+            ai_match = self._ai_fallback.answer(question)
+            if ai_match:
+                cache_dao.add_cache(q_info['title'], ai_match.cache_value)
+                logger.info(f"[Answer] source=ai status=valid answer={ai_match.submit_value}")
+                return ai_match.submit_value
+            logger.info("[Answer] source=ai status=invalid")
         return None
 
 

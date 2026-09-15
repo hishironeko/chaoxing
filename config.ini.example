@@ -31,6 +31,19 @@ notopen_action = retry
 # disable - 禁用题库（不自动答题）
 type = ai
 
+# 题库答案无法匹配时是否启用 AI 兜底（默认关闭）
+ai_enabled = false
+
+# AI 兜底 OpenAI-compatible API（仅 ai_enabled=true 时生效）
+ai_base = https://api.openai.com/v1
+ai_key =
+ai_model = gpt-4o-mini
+ai_temperature = 0
+ai_timeout = 30
+ai_max_retries = 2
+ai_retry_delay = 1
+verify_cache_answer = false
+
 # AI 题库配置（当 type=ai 时生效）
 # API 端点
 ai_endpoint = https://api.openai.com/v1
