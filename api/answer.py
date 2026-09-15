@@ -19,6 +19,7 @@ from urllib3 import disable_warnings, exceptions
 from api.answer_check import *
 from api.logger import logger
 from api.decode import _ocr_image_to_text, ENABLE_LOCAL_OCR
+from api.ai_answer import AnswerQuestion, match_answer_to_options
 
 
 def _strip_json_block(md_str: str) -> str:
@@ -226,6 +227,7 @@ class Tiku:
         self._name = None
         self._api = None
         self._conf = None
+        self._ai_fallback = None
 
     @property
     def name(self):
@@ -324,33 +326,32 @@ class Tiku:
         q_info['title'] = sub(r'（\d+\.\d+分）$', '', q_info['title'])
         logger.debug(f"处理后标题：{q_info['title']}")
 
+        question = AnswerQuestion.from_parts(
+            q_info['title'], q_info['type'], q_info.get('options')
+        )
+
         # 先过缓存
         cache_dao = CacheDAO()
         answer = cache_dao.get_cache(q_info['title'])
         if answer:
-            logger.info(f"从缓存中获取答案：{q_info['title']} -> {answer}")
-            return answer.strip()
+            cache_match = match_answer_to_options(question, answer)
+            if cache_match:
+                logger.info(f"[Answer] source=cache status=valid answer={cache_match.submit_value}")
+                return cache_match.submit_value
+            logger.info("[Answer] source=cache status=invalid")
+
+        answer = self._query(q_info)
+        if answer:
+            source_match = match_answer_to_options(question, answer)
+            if source_match:
+                cache_dao.add_cache(q_info['title'], source_match.cache_value)
+                logger.info(
+                    f"[Answer] source=question_bank status=valid answer={source_match.submit_value}"
+                )
+                return source_match.submit_value
+            logger.info("[Answer] source=question_bank status=invalid")
         else:
-            answer = self._query(q_info)
-            if answer:
-                answer = answer.strip()
-                logger.info(f"从{self.name}获取答案：{q_info['title']} -> {answer}")
-
-                # 对 AI / 硅基流动等大模型题库更宽松：只要有非空答案就直接使用并写入缓存，
-                # 不再依赖 check_answer 的严格类型判断，避免丢弃诸如“输入/输出”、“Babbage machine”这种正常答案
-                from api.answer import AI, SiliconFlow  # type: ignore
-                if isinstance(self, (AI, SiliconFlow)):
-                    cache_dao.add_cache(q_info['title'], answer)
-                    return answer
-
-                if check_answer(answer, q_info['type'], self):
-                    cache_dao.add_cache(q_info['title'], answer)
-                    return answer
-                else:
-                    logger.info(f"从{self.name}获取到的答案类型与题目类型不符，已舍弃")
-                    return None
-
-            logger.error(f"从{self.name}获取答案失败：{q_info['title']}")
+            logger.info("[Answer] source=question_bank status=invalid")
         return None
 
 
