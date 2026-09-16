@@ -432,7 +432,7 @@ def test_example_config_is_parseable_and_uses_current_tiku_contract():
 
     tiku = config["tiku"]
 
-    assert tiku["provider"] == "TikuYanxi"
+    assert tiku["provider"] == "AI"
     assert tiku["endpoint"] == "https://api.openai.com/v1"
     assert tiku["key"] == ""
     assert tiku["model"] == "gpt-4o-mini"

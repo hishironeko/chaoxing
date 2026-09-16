@@ -27,10 +27,7 @@ notopen_action = retry
 
 [tiku]
 # 题库实现：Yanxi / Like / TikuAdapter / AI / SiliconFlow
-provider = TikuYanxi
-
-# 言溪题库 Token，多个用逗号分隔；不使用言溪题库时可留空
-tokens =
+provider = AI
 
 # 题库 AI 实现使用的兼容接口配置（provider=AI 时生效）
 endpoint = https://api.openai.com/v1
