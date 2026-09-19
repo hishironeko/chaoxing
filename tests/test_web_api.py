@@ -18,8 +18,9 @@ def manager(tmp_path):
 
 
 @pytest.fixture
-def client(manager, monkeypatch):
+def client(manager, monkeypatch, tmp_path):
     monkeypatch.setattr(app_module, "manager", manager)
+    monkeypatch.setattr(app_module, "CONFIG_FILE", str(tmp_path / "web_config.json"))
     monkeypatch.setattr(app_module, "_query_hits", {})
     monkeypatch.setattr(app_module, "DELETE_STOP_TIMEOUT", 0.3)
     app_module.app.config["TESTING"] = True

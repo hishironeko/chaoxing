@@ -54,7 +54,8 @@ def load_web_config() -> Dict:
         return {}
     try:
         with open(CONFIG_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
+            loaded = json.load(f)
+            return loaded if isinstance(loaded, dict) else {}
     except Exception as e:
         logger.error(f"读取 Web 配置失败: {e}")
         return {}
@@ -278,7 +279,7 @@ def web_config():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({'status': False, 'msg': '配置格式错误'}), 400
-    if not save_web_config(data):
+    if not save_web_config({**load_web_config(), **data}):
         return jsonify({'status': False, 'msg': '保存失败'}), 500
     return jsonify({'status': True, 'msg': '保存成功'})
 
