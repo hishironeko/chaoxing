@@ -26,32 +26,30 @@ notopen_action = retry
 
 
 [tiku]
-# 题库实现：Yanxi / Like / TikuAdapter / AI / SiliconFlow
-provider = AI
-
-# 题库 AI 实现使用的兼容接口配置（provider=AI 时生效）
-endpoint = https://api.openai.com/v1
-key =
-model = gpt-4o-mini
-
-# 题库答案无法匹配时是否启用 AI 兜底（默认关闭）
-ai_enabled = false
-
-# AI 兜底 OpenAI-compatible API（仅 ai_enabled=true 时生效）
-ai_base = https://api.openai.com/v1
-ai_key =
-ai_model = gpt-4o-mini
-ai_temperature = 0
-ai_timeout = 30
-ai_max_retries = 2
-ai_retry_delay = 1
-verify_cache_answer = false
+provider = TikuYanxi
+tokens =
 
 # 请求间隔（秒）
 min_interval_seconds = 3
 
 # 题库覆盖率阈值（0-1），低于此值不提交答案
 cover_rate = 0.6
+
+
+[ai]
+enabled = false
+api_base = https://api.openai.com/v1
+api_key =
+model = gpt-4o-mini
+temperature = 0
+timeout = 30
+max_retries = 2
+retry_delay = 1
+verify_cache_answer = false
+# 备用模型配置：地址和 Key 留空时继承主模型，仅需填写备用模型名
+fallback_api_base =
+fallback_api_key =
+fallback_model =
 
 
 [notification]

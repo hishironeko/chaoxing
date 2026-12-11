@@ -310,6 +310,42 @@ def test_effective_config_merges_override(tmp_path, monkeypatch):
     assert captured["common"]["username"] == "138"
 
 
+def test_start_passes_independent_ai_config_to_chaoxing(tmp_path, monkeypatch):
+    manager = _make_manager(
+        tmp_path,
+        global_config={
+            "tiku_config": {"provider": "TikuYanxi", "tokens": "token"},
+            "ai_config": {"enabled": True, "model": "fallback"},
+        },
+    )
+    manager.accounts.add("138", "pw")
+    captured = {}
+
+    from types import SimpleNamespace
+
+    import main as main_module
+
+    def fake_init(common_config, tiku_config, **kwargs):
+        captured.update(
+            {
+                "common_config": common_config,
+                "tiku_config": tiku_config,
+                **kwargs,
+            }
+        )
+        return SimpleNamespace(session=None)
+
+    monkeypatch.setattr(main_module, "init_chaoxing", fake_init)
+    monkeypatch.setattr(manager, "_run_task", lambda username, common, effective: None)
+
+    manager.start("138")
+    assert _wait_until(lambda: not manager.is_running("138"))
+
+    assert captured["tiku_config"]["provider"] == "TikuYanxi"
+    assert captured["ai_config"] == {"enabled": True, "model": "fallback"}
+    assert captured["persist_cookies"] is False
+
+
 class _FakeNotification:
     def config_set(self, cfg):
         pass

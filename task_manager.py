@@ -152,7 +152,12 @@ class TaskManager:
                 "notopen_action": effective["notopen_action"],
                 "use_cookies": False,
             }
-            chaoxing = main_module.init_chaoxing(common_config, effective["tiku_config"], persist_cookies=False)
+            chaoxing = main_module.init_chaoxing(
+                common_config,
+                effective["tiku_config"],
+                ai_config=effective["ai_config"],
+                persist_cookies=False,
+            )
             cancel_event = threading.Event()
 
             now = time.time()
@@ -316,10 +321,28 @@ class TaskManager:
             except Exception as exc:
                 logger.debug(f"更新章节统计失败: {exc}")
 
+        def task_skipped_callback(course_obj, point_obj, job_obj):
+            try:
+                stats = status["stats"]
+                stats["skipped_tasks"] += 1
+                course_id = course_obj.get("courseId")
+                target_course = next((c for c in details["courses"] if c.get("id") == course_id), None)
+                if not target_course:
+                    return
+                for chapter in target_course.get("chapters", []):
+                    if chapter.get("id") == point_obj.get("id"):
+                        chapter["status"] = "skipped"
+                        chapter["skipped_tasks"] = chapter.get("skipped_tasks", 0) + 1
+                        break
+                flush_progress(force=True)
+            except Exception as exc:
+                logger.debug(f"更新跳过任务统计失败: {exc}")
+
         try:
             common_config["video_progress_callback"] = update_video_progress
             common_config["chapter_start_callback"] = chapter_start_callback
             common_config["chapter_done_callback"] = chapter_done_callback
+            common_config["task_skipped_callback"] = task_skipped_callback
 
             login_result = chaoxing.login(login_with_cookies=False)
             if not login_result["status"]:
@@ -386,10 +409,13 @@ class TaskManager:
 
                     main_module.process_course(chaoxing, course, common_config)
 
+                    course_has_skips = False
                     for chapter in course_detail["chapters"]:
                         if chapter.get("has_finished"):
                             chapter["status"] = "completed"
-                    course_detail["status"] = "completed"
+                        if chapter.get("status") == "skipped" or chapter.get("skipped_tasks", 0):
+                            course_has_skips = True
+                    course_detail["status"] = "partial" if course_has_skips else "completed"
                     course_detail["end_time"] = time.time()
                 except Exception as course_error:
                     logger.error(f"课程处理失败 {course['title']}: {course_error}")

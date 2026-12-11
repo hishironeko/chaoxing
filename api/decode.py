@@ -783,7 +783,14 @@ def decode_questions_info(html_content: str) -> Dict[str, Any]:
     
     # 处理所有问题
     questions = []
-    for div_tag in soup.find("form").find_all("div", class_="singleQuesId"):
+    form_tag = soup.find("form")
+    if not form_tag:
+        logger.warning("未找到题目表单，跳过题目解析")
+        form_data["questions"] = questions
+        form_data["answerwqbid"] = ""
+        return form_data
+
+    for div_tag in form_tag.find_all("div", class_="singleQuesId"):
         question = _process_question(div_tag, font_decoder)
         if question:
             questions.append(question)
@@ -816,7 +823,10 @@ def _process_question(div_tag, font_decoder=None) -> Dict[str, Any]:
     """处理单个问题"""
     # 提取问题ID和题目类型
     question_id = div_tag.attrs.get("data", "")
-    q_type_code = div_tag.find("div", class_="TiMu").attrs.get("data", "")
+    type_tag = div_tag.find("div", class_="TiMu")
+    q_type_code = type_tag.attrs.get("data", "") if type_tag else ""
+    if not type_tag:
+        logger.debug("题目 {} 缺少题型节点 TiMu，按未知题型处理", question_id)
     q_type = _get_question_type(q_type_code)
     
     # 提取题目内容和选项
@@ -873,7 +883,7 @@ def _get_question_type(type_code: str) -> str:
     if type_code in type_map:
         return type_map[type_code]
     
-    logger.info(f"未知题型代码 -> {type_code}")
+    logger.debug("未知题型代码 -> {}", type_code)
     return "unknown"
 
 

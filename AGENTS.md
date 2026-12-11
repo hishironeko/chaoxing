@@ -34,3 +34,17 @@
 - 提交信息用英文 Conventional Commits（如 `docs: refresh README`）
 - 日志与提示面向中文用户，保持中文
 - 不要把真实账号密码写进仓库；`config.ini` 仅供本地使用
+
+## Agent skills
+
+### Issue tracker
+
+Issue 以本地 markdown 文件形式存放在 `.scratch/<feature>/`，不使用远程追踪器。See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+使用五个默认 triage 标签（needs-triage / needs-info / ready-for-agent / ready-for-human / wontfix）。See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+单上下文布局：root `CONTEXT.md` + `docs/adr/`。See `docs/agents/domain.md`.

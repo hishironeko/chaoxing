@@ -2,13 +2,14 @@
 """两层配置的纯函数合并：全局默认 + 账号级整组覆盖。"""
 
 _SCALAR_KEYS = ("speed", "jobs", "notopen_action")
-_DICT_KEYS = ("tiku_config", "notification_config", "ocr_config")
+_DICT_KEYS = ("tiku_config", "ai_config", "notification_config", "ocr_config")
 
 _DEFAULTS = {
     "speed": 1.0,
     "jobs": 4,
     "notopen_action": "retry",
     "tiku_config": {},
+    "ai_config": {},
     "notification_config": {},
     "ocr_config": {},
 }

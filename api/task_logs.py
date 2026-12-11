@@ -31,7 +31,7 @@ def open_task_log(task_id: str) -> None:
         sink,
         filter=lambda record: record["extra"].get("task_id") == task_id,
         format=_LOG_FORMAT,
-        level="DEBUG",
+        level="INFO",
         enqueue=True,
     )
     with _lock:

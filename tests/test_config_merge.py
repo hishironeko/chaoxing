@@ -8,6 +8,7 @@ def test_defaults_when_both_empty():
     assert cfg["jobs"] == 4
     assert cfg["notopen_action"] == "retry"
     assert cfg["tiku_config"] == {}
+    assert cfg["ai_config"] == {}
     assert cfg["notification_config"] == {}
     assert cfg["ocr_config"] == {}
 
@@ -48,3 +49,13 @@ def test_none_override_values_ignored():
     assert cfg["jobs"] == 8
     assert cfg["speed"] == 1.0
     assert cfg["tiku_config"] == {}
+
+
+def test_ai_config_is_an_independent_replaceable_group():
+    cfg = merge_effective_config(
+        {"tiku_config": {"provider": "TikuYanxi"}, "ai_config": {"enabled": False}},
+        {"ai_config": {"enabled": True, "model": "fallback"}},
+    )
+
+    assert cfg["tiku_config"] == {"provider": "TikuYanxi"}
+    assert cfg["ai_config"] == {"enabled": True, "model": "fallback"}

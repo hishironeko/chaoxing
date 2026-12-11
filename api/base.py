@@ -7,7 +7,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from enum import Enum
 from hashlib import md5
-from typing import Optional, Literal
+from typing import Optional, Literal, assert_never
 
 import requests
 from loguru import logger
@@ -84,11 +84,18 @@ class StudyResult(Enum):
     ERROR = 2
     TIMEOUT = 3
     CANCELLED = 4
+    SKIPPED = 5
 
     def is_success(self):
         return self == StudyResult.SUCCESS
     def is_failure(self):
-        return self != StudyResult.SUCCESS
+        match self:
+            case StudyResult.SUCCESS | StudyResult.SKIPPED | StudyResult.CANCELLED:
+                return False
+            case StudyResult.FORBIDDEN | StudyResult.ERROR | StudyResult.TIMEOUT:
+                return True
+            case unreachable:
+                assert_never(unreachable)
 
 class Chaoxing:
     def __init__(self, account: Account = None, tiku: Tiku = None, persist_cookies: bool = True, session: requests.Session = None, **kwargs):
@@ -562,9 +569,12 @@ class Chaoxing:
             return StudyResult.SUCCESS
 
 
-    def study_work(self, _course, _job, _job_info) -> StudyResult:
+    def study_work(
+        self, _course, _job, _job_info, *, _invalid_course_retry: bool = False
+    ) -> StudyResult:
         # FIXME: 这一块可以单独搞一个类出来了，方法里面又套方法，每一次调用都会创建新的方法，十分浪费
-        if self.tiku.DISABLE or not self.tiku:
+        # 题库与 AI 兜底都不可用时才跳过答题
+        if not self.tiku or not self.tiku.answerable:
             return StudyResult.SUCCESS
         _ORIGIN_HTML_CONTENT = ""  # 用于配合输出网页源码, 帮助修复#391错误
 
@@ -765,7 +775,7 @@ class Chaoxing:
 
         def _handle_question(q, inc_found):
             nonlocal found_answers
-            logger.debug(f"当前题目信息 -> {q}")
+            logger.debug(f"题目解析完成 id={q.get('id')} type={q.get('type')}")
             # 添加搜题延迟 #428 - 默认0s延迟
             query_delay = self.kwargs.get("query_delay", 0)
             if query_delay:
@@ -776,6 +786,10 @@ class Chaoxing:
                 # 随机答题
                 answer = random_answer(q["options"])
                 q[f'answerSource{q["id"]}'] = "random"
+                reviewed = self.tiku.review_answer(q, answer)
+                if reviewed:
+                    answer = reviewed
+                    q[f'answerSource{q["id"]}'] = "ai_verify"
             else:
                 # 根据响应结果选择答案
                 if q["type"] == "multiple":
@@ -843,12 +857,13 @@ class Chaoxing:
                     answer = random_answer(q["options"])  # 如果为空，则随机选择答案
                     q[f'answerSource{q["id"]}'] = "random"
                 else:
-                    logger.info(f"成功获取到答案：{answer}")
+                    logger.debug(f"题库答案匹配成功 id={q.get('id')}")
                     q[f'answerSource{q["id"]}'] = "cover"
                     inc_found()
             # 填充答案
             q["answerField"][f'answer{q["id"]}'] = answer
-            logger.info(f'{q["title"]} 填写答案为 {answer}')
+            source = q.get(f'answerSource{q["id"]}', 'unknown')
+            logger.debug(f'答案已写入 id={q.get("id")} source={source}')
 
         # 若使用 AI 题库，则在同一张卷内并发搜题，避免单题串行阻塞
         if isinstance(self.tiku, AI):
@@ -879,7 +894,7 @@ class Chaoxing:
 
             for q in questions["questions"]:
                 _handle_question(q, inc_found_seq)
-        cover_rate = (found_answers / total_questions) * 100
+        cover_rate = (found_answers / total_questions) * 100 if total_questions else 0
         logger.info(f"章节检测题库覆盖率： {cover_rate:.0f}%")
 
         # 提交模式  现在与题库绑定,留空直接提交, 1保存但不提交
@@ -953,6 +968,42 @@ class Chaoxing:
                         f'{"提交" if questions["pyFlag"] == "" else "保存"}答题失败(作业已过期，将跳过本作业) -> {msg}'
                     )
                     return StudyResult.SUCCESS
+
+                if "无效的课程" in msg:
+                    if _invalid_course_retry:
+                        logger.warning("课程上下文刷新后仍无效，跳过当前答题任务点")
+                        return StudyResult.SKIPPED
+
+                    try:
+                        refreshed = self.get_course_list()
+                    except RequestException as exc:
+                        logger.warning(f"刷新课程上下文失败，跳过当前答题任务点: {exc}")
+                        return StudyResult.SKIPPED
+
+                    current_id = str(_course.get("courseId"))
+                    current_class = str(_course.get("clazzId"))
+                    candidates = [
+                        candidate for candidate in refreshed
+                        if str(candidate.get("courseId")) == current_id
+                    ]
+                    refreshed_course = next(
+                        (candidate for candidate in candidates if str(candidate.get("clazzId")) == current_class),
+                        candidates[0] if len(candidates) == 1 else None,
+                    )
+                    if refreshed_course is None:
+                        logger.warning("刷新后未找到当前课程，跳过当前答题任务点")
+                        return StudyResult.SKIPPED
+
+                    _course.update(refreshed_course)
+                    if refreshed_course.get("cpi"):
+                        _job_info["cpi"] = refreshed_course["cpi"]
+                    logger.warning("课程上下文已刷新，重试当前答题任务点")
+                    return self.study_work(
+                        _course,
+                        _job,
+                        _job_info,
+                        _invalid_course_retry=True,
+                    )
 
                 logger.error(f'{"提交" if questions["pyFlag"] == "" else "保存"}答题失败 -> {msg}')
                 return StudyResult.ERROR

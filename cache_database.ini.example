@@ -1,0 +1,9 @@
+[cache_database]
+enabled = true
+host = localhost
+port = 5432
+dbname = mydb
+user = your_database_user
+password = your_database_password
+schema = public
+connect_timeout = 2

@@ -15,15 +15,15 @@
   </a>
 </p>
 
-> 基于 [Samueli924/chaoxing](https://github.com/Samueli924/chaoxing) 二次开发：补全 Web 可视化、OCR、题库、外部通知与便携打包能力，向原作者致敬。
+> 基于 [Samueli924/chaoxing](https://github.com/Samueli924/chaoxing) 二次开发：补全 Web 可视化、OCR、题库与外部通知能力，向原作者致敬。
 
 ## 功能亮点
 
 - **多账号并行刷课**：多个超星账号同时刷课互不顶号，每账号独立启停、独立配置（倍速/题库/通知/OCR 可覆盖全局）
 - **客户进度查询页**：客户输入手机号即可查询脱敏进度（仅百分比与状态），进度落盘、重启不丢
 - **可视化覆盖 100% 功能**：React + TailwindCSS 前端，桌面/移动自适应，实时日志与进度
-- **一键上手**：Windows `start.bat` 检查依赖后即启动前后端；支持 Docker 与便携打包
-- **题库全家桶**：Yanxi / LIKE / TikuAdapter / AI / SiliconFlow，可调覆盖率与自动提交
+- **一键上手**：Windows `start.bat` 检查依赖后即启动前后端；支持 Docker 部署
+- **题库全家桶**：Yanxi / LIKE / TikuAdapter，可调覆盖率与自动提交；题库无有效答案时可独立启用 AI 兜底
 - **OCR 多方案**：内置 PaddleOCR 或外部大模型（OpenAI / Claude / Qwen / SiliconFlow 等）
 - **通知渠道**：Server酱 / Qmsg / Bark / Telegram 等完成 & 错误推送
 - **CLI 同步**：命令行模式与 Web 功能一致，便于集成与自动化
@@ -64,12 +64,6 @@ docker run -it -v /本地路径/config.ini:/config/config.ini chaoxing
 ```
 - 首次运行会将 `config_template.ini` 复制到 `/config/config.ini`，可自行覆盖挂载。
 
-**便携打包**
-```bash
-clean_and_build_portable.bat
-```
-生成 `chaoxing_portable` 目录，免安装 Python 直接分发。
-
 **命令行模式**
 ```bash
 python main.py                               # 使用默认配置模板
@@ -80,7 +74,8 @@ python main.py -u 手机号 -p 密码 -l 课程ID1,课程ID2 -a [retry|ask|conti
 ## 配置要点（config.ini）
 
 - **登录**：支持账号密码或 cookies.txt（同后端配置说明）
-- **题库 `[tiku]`**：`provider=Yanxi|Like|TikuAdapter|AI|SiliconFlow`；`cover_rate=0.0-1.0`；`submit=true|false`
+- **题库 `[tiku]`**：`provider=TikuYanxi|TikuLike|TikuAdapter`；`cover_rate=0.0-1.0`；`submit=true|false`
+- **AI 兜底 `[ai]`**：独立配置 `enabled`、`api_base`、`api_key`、`model` 和重试参数；题库答案无效时按缓存 → 题库 → AI 顺序尝试。旧版 `[tiku]` 中的 `ai_*` 字段仍兼容。
 - **未开放任务处理 `[common]`**：`notopen_action=retry|ask|continue`（命令行可用 `-a/--notopen-action` 覆盖）
 - **通知 `[notify]`**：`provider=ServerChan|Qmsg|Bark|Telegram`，按注释填写 `url` / `token` / `chat_id` 等
 - **OCR**：
@@ -93,7 +88,7 @@ python main.py -u 手机号 -p 密码 -l 课程ID1,课程ID2 -a [retry|ask|conti
     # 可选：CHAOXING_VISION_OCR_ENDPOINT, CHAOXING_VISION_OCR_PROMPT
     ```
 
-更多详细说明见 `WEB_FRONTEND_GUIDE.md`、`QUICKSTART.md`、`FEATURE_COMPARISON.md`、`WEB_FEATURES.md`。
+更多 Web 功能说明见 `WEB_FEATURES.md`。
 
 ## 使用流程
 
@@ -115,7 +110,6 @@ chaoxing/
 ├── progress_store.py           # 进度快照存储（data/progress.json）
 ├── config_merge.py             # 全局配置 + 账号覆盖合并
 ├── start.bat                   # Windows 一键启动
-├── clean_and_build_portable.bat
 ├── config_template.ini         # 配置模板
 ├── api/                        # 后端接口（会话隔离/任务上下文/日志路由）
 ├── web/                        # 前端（React + Vite + TailwindCSS）

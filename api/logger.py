@@ -1,4 +1,4 @@
-from loguru import logger
+from loguru import logger as logger
 from tqdm import tqdm
 import sys
 
@@ -9,5 +9,5 @@ def tqdm_sink(msg):
     tqdm_stream.flush()
 
 logger.remove()
-logger.add(tqdm_sink, colorize=True, enqueue=True)
-logger.add("chaoxing.log", rotation="10 MB", level="TRACE")
+logger.add(tqdm_sink, colorize=True, enqueue=True, level="INFO")
+logger.add("chaoxing.log", rotation="10 MB", level="INFO")

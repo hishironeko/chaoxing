@@ -16,7 +16,7 @@ except ImportError:
     class ShutDown(Exception):
         pass
 from threading import RLock
-from typing import Any
+from typing import Any, assert_never
 
 from tqdm import tqdm
 
@@ -107,6 +107,7 @@ def load_config_from_file(config_path):
     
     common_config: dict[str, Any] = {}
     tiku_config: dict[str, Any] = {}
+    ai_config: dict[str, Any] = {}
     notification_config: dict[str, Any] = {}
     
     # 检查并读取common节
@@ -138,11 +139,14 @@ def load_config_from_file(config_path):
             if key in tiku_config:
                 tiku_config[key] = float(tiku_config[key])
 
+    if config.has_section("ai"):
+        ai_config = dict(config.items("ai"))
+
     # 检查并读取notification节
     if config.has_section("notification"):
         notification_config = dict(config.items("notification"))
     
-    return common_config, tiku_config, notification_config
+    return common_config, tiku_config, ai_config, notification_config
 
 
 def build_config_from_args(args):
@@ -156,7 +160,7 @@ def build_config_from_args(args):
         "jobs": args.jobs,
         "notopen_action": args.notopen_action if args.notopen_action else "retry"
     }
-    return common_config, {}, {}
+    return common_config, {}, {}, {}
 
 
 def init_config():
@@ -169,7 +173,7 @@ def init_config():
         return build_config_from_args(args)
 
 
-def init_chaoxing(common_config, tiku_config, persist_cookies=True):
+def init_chaoxing(common_config, tiku_config, persist_cookies=True, ai_config=None):
     """初始化超星实例"""
     username = common_config.get("username", "")
     password = common_config.get("password", "")
@@ -184,7 +188,7 @@ def init_chaoxing(common_config, tiku_config, persist_cookies=True):
     
     # 设置题库
     tiku = Tiku()
-    tiku.config_set(tiku_config)  # 载入配置
+    tiku.config_set(tiku_config, ai_config)
     tiku = tiku.get_tiku_from_config()  # 载入题库
     tiku.init_tiku()  # 初始化题库
     
@@ -484,11 +488,29 @@ def process_chapter(chaoxing: Chaoxing, course:dict[str, Any], point:dict[str, A
         for future in futures:
             job_results.append(future.result())
     
-    for result in job_results:
-        if result is StudyResult.CANCELLED:
-            return ChapterResult.CANCELLED
-        if result.is_failure():
-            return ChapterResult.ERROR
+    skipped_job = False
+    skipped_callback = config.get("task_skipped_callback") if config else None
+    for job, result in zip(jobs, job_results, strict=True):
+        match result:
+            case StudyResult.CANCELLED:
+                return ChapterResult.CANCELLED
+            case StudyResult.SKIPPED:
+                skipped_job = True
+                if callable(skipped_callback):
+                    try:
+                        skipped_callback(course, point, job)
+                    except Exception as e:
+                        logger.debug(f"调用 task_skipped_callback 时出错: {e}")
+            case StudyResult.SUCCESS:
+                continue
+            case StudyResult.FORBIDDEN | StudyResult.ERROR | StudyResult.TIMEOUT:
+                return ChapterResult.ERROR
+            case unreachable:
+                assert_never(unreachable)
+
+    if skipped_job:
+        logger.warning("本章节有任务点已跳过，继续后续章节且不计入完成进度")
+        return ChapterResult.SUCCESS
 
     # 所有任务点均成功，通知外部本章节已完成（用于前端进度统计）
     if config is not None:
@@ -597,14 +619,14 @@ def main():
     """主程序入口"""
     try:
         # 初始化配置
-        common_config, tiku_config, notification_config = init_config()
+        common_config, tiku_config, ai_config, notification_config = init_config()
         
         # 强制播放按照配置文件调节
         common_config["speed"] = min(2.0, max(1.0, common_config.get("speed", 1.0)))
         common_config["notopen_action"] = common_config.get("notopen_action", "retry")
         
         # 初始化超星实例
-        chaoxing = init_chaoxing(common_config, tiku_config)
+        chaoxing = init_chaoxing(common_config, tiku_config, ai_config=ai_config)
         
         # 设置外部通知
         notification = Notification()

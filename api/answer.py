@@ -3,11 +3,8 @@ import json
 import os
 import random
 import re
-import shutil
-import tempfile
 import threading
 import time
-from pathlib import Path
 from re import sub
 from typing import Optional
 
@@ -20,6 +17,7 @@ from api.answer_check import *
 from api.logger import logger
 from api.decode import _ocr_image_to_text, ENABLE_LOCAL_OCR
 from api.ai_answer import AIAnswerService, AIConfig, AnswerQuestion, match_answer_to_options
+from api.cache_store import CacheDAO
 
 
 def _strip_json_block(md_str: str) -> str:
@@ -105,114 +103,6 @@ def _apply_ocr_to_title_if_needed(q_info: dict) -> None:
         logger.debug(f"题目图片 OCR 处理后标题：{new_title}")
         q_info["title"] = new_title
 
-class CacheDAO:
-    """
-    @Author: SocialSisterYi
-    @Reference: https://github.com/SocialSisterYi/xuexiaoyi-to-xuexitong-tampermonkey-proxy
-    """
-    DEFAULT_CACHE_FILE = "cache.json"
-
-    def __init__(self, file: str = DEFAULT_CACHE_FILE):
-        self.cache_file = Path(file)
-        self._lock = threading.RLock()
-        if not self.cache_file.is_file():
-            self._write_cache({})
-
-    def _read_cache(self) -> dict:
-        # 新增缓存文件读取的异常处理
-        try:
-            with self._lock:
-                if not self.cache_file.is_file():
-                    return {}
-                try:
-                    with self.cache_file.open("r", encoding="utf8") as fp:
-                        return json.load(fp)
-                except json.JSONDecodeError as e:
-                    logger.error(f"缓存文件 JSON 解析失败: {e}, 尝试恢复...")
-                    # 尝试从原始二进制中以 utf-8 忽略错误地恢复有效 JSON 段
-                    try:
-                        raw = self.cache_file.read_bytes()
-                        text = raw.decode("utf-8", errors="ignore")
-                        start = text.find('{')
-                        end = text.rfind('}')
-                        if start != -1 and end != -1 and start < end:
-                            try:
-                                return json.loads(text[start:end+1])
-                            except Exception:
-                                pass
-                    except Exception:
-                        pass
-                    # 若无法恢复，备份损坏文件并返回空缓存
-                    try:
-                        bak_name = f"{self.cache_file.name}.bak.{int(time.time())}"
-                        bak_path = self.cache_file.with_name(bak_name)
-                        shutil.copy2(self.cache_file, bak_path)
-                        logger.error(f"缓存文件已损坏，已备份为: {bak_path}，将使用空缓存继续运行")
-                    except Exception as ex:
-                        logger.error(f"备份损坏缓存失败: {ex}")
-                    return {}
-                except UnicodeDecodeError as e:
-                    logger.error(f"缓存文件编码读取失败: {e}, 采用恢复策略...")
-                    try:
-                        raw = self.cache_file.read_bytes()
-                        text = raw.decode("utf-8", errors="ignore")
-                        start = text.find('{')
-                        end = text.rfind('}')
-                        if start != -1 and end != -1 and start < end:
-                            try:
-                                return json.loads(text[start:end+1])
-                            except Exception:
-                                pass
-                    except Exception:
-                        pass
-                    try:
-                        bak_name = f"{self.cache_file.name}.bak.{int(time.time())}"
-                        bak_path = self.cache_file.with_name(bak_name)
-                        shutil.copy2(self.cache_file, bak_path)
-                        logger.error(f"缓存文件编码错误，已备份为: {bak_path}，将使用空缓存继续运行")
-                    except Exception as ex:
-                        logger.error(f"备份损坏缓存失败: {ex}")
-                    return {}
-        except Exception as e:
-            logger.error(f"读取缓存异常: {e}")
-            return {}
-
-    def _write_cache(self, data: dict) -> None:
-        # 为缓存写入加锁，防止并发写入损坏文件
-        try:
-            with self._lock:
-                parent = self.cache_file.parent
-                if not parent.exists():
-                    parent.mkdir(parents=True, exist_ok=True)
-                # 写入临时文件后原子替换，减少并发写入时的损坏风险
-                fd, tmp_path = tempfile.mkstemp(prefix=self.cache_file.name, dir=str(parent))
-                try:
-                    with os.fdopen(fd, "w", encoding="utf8") as fp:
-                        json.dump(data, fp, ensure_ascii=False, indent=4)
-                        fp.flush()
-                        os.fsync(fp.fileno())
-                    os.replace(tmp_path, str(self.cache_file))
-                except Exception as e:
-                    # 清理临时文件
-                    try:
-                        if os.path.exists(tmp_path):
-                            os.remove(tmp_path)
-                    except Exception:
-                        pass
-                    logger.error(f"Failed to write cache atomically: {e}")
-        except IOError as e:
-            logger.error(f"Failed to write cache: {e}")
-
-    def get_cache(self, question: str) -> Optional[str]:
-        data = self._read_cache()
-        return data.get(question)
-
-    def add_cache(self, question: str, answer: str) -> None:
-        # 为缓存写入加锁，防止并发写入损坏文件
-        with self._lock:
-            data = self._read_cache()
-            data[question] = answer
-            self._write_cache(data)
 
 
 # TODO: 重构此部分代码，将此类改为抽象类，加载题库方法改为静态方法，禁止直接初始化此类
@@ -227,7 +117,9 @@ class Tiku:
         self._name = None
         self._api = None
         self._conf = None
+        self._ai_conf = None
         self._ai_fallback = None
+        self._ai_secondary = None
 
     @property
     def name(self):
@@ -253,15 +145,24 @@ class Tiku:
     def token(self, value):
         self._token = value
 
+    @property
+    def answerable(self) -> bool:
+        """题库查询或 AI 兜底任一可用即视为可答题。
+
+        DISABLE 只表示题库查询不可用，不应连带关掉 AI 兜底。
+        """
+        return not self.DISABLE or self._ai_fallback is not None
+
     def init_tiku(self):
         # 仅用于题库初始化, 应该在题库载入后作初始化调用, 随后才可以使用题库
         # 尝试根据配置文件设置提交模式
         if not self._conf:
             self.config_set(self._get_conf())
 
-        # 如果仍然没有配置或已经被标记为禁用, 直接关闭题库功能
+        # 题库配置缺失时只关闭题库查询，AI 兜底仍然要初始化
         if not self._conf or self.DISABLE:
             self.DISABLE = True
+            self._init_ai_fallback(self._conf or {})
             return
 
         conf = self._conf
@@ -291,17 +192,28 @@ class Tiku:
 
         # 调用自定义题库初始化
         self._init_tiku()
-        if self.__class__.__name__ not in {"AI", "SiliconFlow"}:
-            ai_config = AIConfig.from_mapping(conf)
-            if ai_config.enabled:
-                self._ai_fallback = AIAnswerService(ai_config)
+        self._init_ai_fallback(conf)
+
+    def _init_ai_fallback(self, conf):
+        """初始化 AI 兜底服务；与题库是否可用无关。"""
+        ai_conf = self._ai_conf
+        if ai_conf is None:
+            ai_conf = self._get_ai_conf() or conf
+        ai_config = AIConfig.from_mapping(ai_conf)
+        if not ai_config.enabled:
+            return
+        self._ai_fallback = AIAnswerService(ai_config)
+        fallback_config = ai_config.fallback()
+        if fallback_config:
+            self._ai_secondary = AIAnswerService(fallback_config)
 
     def _init_tiku(self):
         # 仅用于题库初始化, 例如配置token, 交由自定义题库完成
         pass
 
-    def config_set(self,config):
+    def config_set(self, config, ai_config=None):
         self._conf = config
+        self._ai_conf = ai_config
 
     def _get_conf(self):
         """
@@ -316,8 +228,17 @@ class Tiku:
             self.DISABLE = True
             return None
         
+    def _get_ai_conf(self):
+        try:
+            config = configparser.ConfigParser()
+            config.read(self.CONFIG_PATH, encoding="utf8")
+            return dict(config["ai"]) if config.has_section("ai") else None
+        except (FileNotFoundError, configparser.Error):
+            return None
+
     def query(self,q_info:dict) -> Optional[str]:
-        if self.DISABLE:
+        # 题库禁用但仍有 AI 兜底时，缓存与 AI 都应继续生效
+        if not self.answerable:
             return None
 
         # 预处理, 去除【单选题】这样与标题无关的字段
@@ -336,10 +257,17 @@ class Tiku:
 
         # 先过缓存
         cache_dao = CacheDAO()
-        answer = cache_dao.get_cache(q_info['title'])
-        if answer:
-            cache_match = match_answer_to_options(question, answer)
+        cache_entry = cache_dao.get_cache_entry(q_info['title'])
+        if cache_entry is not None and cache_entry["answer"]:
+            cache_match = match_answer_to_options(question, cache_entry["answer"])
             if cache_match:
+                ai_config = getattr(self._ai_fallback, "config", None) if self._ai_fallback else None
+                needs_verify = bool(ai_config and ai_config.verify_cache_answer and not cache_entry["verified"])
+                if needs_verify:
+                    verified_match = self._verify_answer(question, cache_dao, q_info['title'])
+                    if verified_match:
+                        return verified_match.submit_value
+                    logger.warning("[Answer] source=ai_verify status=unavailable; 使用未复核缓存")
                 logger.info(f"[Answer] source=cache status=valid answer={cache_match.submit_value}")
                 return cache_match.submit_value
             logger.info("[Answer] source=cache status=invalid")
@@ -348,7 +276,12 @@ class Tiku:
         if answer:
             source_match = match_answer_to_options(question, answer)
             if source_match:
-                cache_dao.add_cache(q_info['title'], source_match.cache_value)
+                ai_config = getattr(self._ai_fallback, "config", None) if self._ai_fallback else None
+                if ai_config and ai_config.verify_cache_answer:
+                    verified_match = self._verify_answer(question, cache_dao, q_info['title'])
+                    if verified_match:
+                        return verified_match.submit_value
+                cache_dao.add_cache(q_info['title'], source_match.cache_value, verified=False)
                 logger.info(
                     f"[Answer] source=question_bank status=valid answer={source_match.submit_value}"
                 )
@@ -357,13 +290,45 @@ class Tiku:
         else:
             logger.info("[Answer] source=question_bank status=invalid")
 
+        ai_match = self._ask_ai(question)
+        if ai_match:
+            ai_config = getattr(self._ai_fallback, "config", None) if self._ai_fallback else None
+            if ai_config and ai_config.verify_cache_answer:
+                verified_match = self._verify_answer(question, cache_dao, q_info['title'])
+                if verified_match:
+                    return verified_match.submit_value
+            cache_dao.add_cache(q_info['title'], ai_match.cache_value, verified=False)
+            logger.info(f"[Answer] source=ai status=valid answer={ai_match.submit_value}")
+            return ai_match.submit_value
         if self._ai_fallback:
-            ai_match = self._ai_fallback.answer(question)
-            if ai_match:
-                cache_dao.add_cache(q_info['title'], ai_match.cache_value)
-                logger.info(f"[Answer] source=ai status=valid answer={ai_match.submit_value}")
-                return ai_match.submit_value
             logger.info("[Answer] source=ai status=invalid")
+        return None
+
+    def _verify_answer(
+        self, question: AnswerQuestion, cache_dao: CacheDAO, question_title: str
+    ) -> AnswerMatch | None:
+        verified_match = self._ask_ai(question)
+        if verified_match:
+            cache_dao.add_cache(question_title, verified_match.cache_value, verified=True)
+            logger.info(f"[Answer] source=ai_verify status=valid answer={verified_match.submit_value}")
+        return verified_match
+
+    def review_answer(self, q_info: dict, answer: str) -> str | None:
+        ai_config = getattr(self._ai_fallback, "config", None) if self._ai_fallback else None
+        if not ai_config or not ai_config.verify_cache_answer or not answer:
+            return None
+        question = AnswerQuestion.from_parts(q_info["title"], q_info["type"], q_info.get("options"))
+        verified = self._verify_answer(question, CacheDAO(), q_info["title"])
+        return verified.submit_value if verified else None
+
+    def _ask_ai(self, question: AnswerQuestion) -> AnswerMatch | None:
+        if self._ai_fallback:
+            result = self._ai_fallback.answer(question)
+            if result:
+                return result
+        if self._ai_secondary:
+            logger.warning("主模型未返回有效答案，切换备用模型重试")
+            return self._ai_secondary.answer(question)
         return None
 
 
@@ -394,7 +359,7 @@ class Tiku:
             return self
         # FIXME: Implement using StrEnum instead. This is not only buggy but also not safe
         new_cls = globals()[cls_name]()
-        new_cls.config_set(self._conf)
+        new_cls.config_set(self._conf, self._ai_conf)
         return new_cls
 
     def judgement_select(self, answer: str) -> bool:

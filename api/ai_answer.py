@@ -103,6 +103,9 @@ class AIConfig:
     max_retries: int = 2
     retry_delay: float = 1.0
     verify_cache_answer: bool = False
+    fallback_api_base: str = ""
+    fallback_api_key: str = ""
+    fallback_model: str = ""
 
     @classmethod
     def from_mapping(cls, config: Mapping[str, str | int | float | bool]) -> AIConfig:
@@ -138,6 +141,31 @@ class AIConfig:
             verify_cache_answer=_as_bool(
                 _first_config(config, "verify_cache_answer", "ai_verify_cache_answer", default=False)
             ),
+            fallback_api_base=str(
+                _first_config(config, "fallback_api_base", "ai_fallback_api_base", default="")
+            ).strip(),
+            fallback_api_key=str(
+                _first_config(config, "fallback_api_key", "ai_fallback_api_key", default="")
+            ).strip(),
+            fallback_model=str(
+                _first_config(config, "fallback_model", "ai_fallback_model", default="")
+            ).strip(),
+        )
+
+    def fallback(self) -> AIConfig | None:
+        fallback_base = self.fallback_api_base or self.api_base
+        fallback_key = self.fallback_api_key or self.api_key
+        if not (fallback_base and fallback_key and self.fallback_model):
+            return None
+        return AIConfig(
+            enabled=self.enabled,
+            api_base=fallback_base,
+            api_key=fallback_key,
+            model=self.fallback_model,
+            temperature=self.temperature,
+            timeout=self.timeout,
+            max_retries=self.max_retries,
+            retry_delay=self.retry_delay,
         )
 
 
@@ -225,12 +253,21 @@ class AIAnswerService:
                 continue
 
             if response.status_code in {401, 403}:
-                logger.warning(f"AI答题鉴权失败，状态码={response.status_code}")
+                logger.warning(
+                    f"AI答题鉴权失败，状态码={response.status_code}，响应={_response_snippet(response)}"
+                )
                 return None
             if response.status_code != 200:
                 if response.status_code not in self._RETRYABLE_STATUS or attempt == self.config.max_retries:
-                    logger.warning(f"AI答题请求失败，状态码={response.status_code}")
+                    logger.warning(
+                        f"AI答题请求失败，状态码={response.status_code}，"
+                        f"尝试={attempt}/{self.config.max_retries}，响应={_response_snippet(response)}"
+                    )
                     return None
+                logger.debug(
+                    f"AI答题请求失败，状态码={response.status_code}，准备第 {attempt + 1} 次尝试，"
+                    f"响应={_response_snippet(response)}"
+                )
                 self._sleep(self.config.retry_delay * attempt)
                 continue
 
@@ -249,6 +286,20 @@ class AIAnswerService:
     def _endpoint(self) -> str:
         base = self.config.api_base.rstrip("/")
         return base if base.endswith("/chat/completions") else f"{base}/chat/completions"
+
+
+def _response_snippet(response: ChatResponse, limit: int = 300) -> str:
+    """截断上游响应体用于日志，避免刷屏也不丢关键错误信息。"""
+    try:
+        text = response.text or ""
+    except Exception:
+        return "<无法读取响应体>"
+    text = " ".join(text.split())
+    if not text:
+        return "<空响应体>"
+    if len(text) > limit:
+        return text[:limit] + "…"
+    return text
 
 
 def _extract_chat_content(data: JsonValue) -> str:

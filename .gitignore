@@ -154,6 +154,8 @@ config*.ini
 .idea/
 .vscode/
 cache.json
+cache.json.lock
+cache.json.bak.*
 web_config.json
 
 # Portable build
@@ -177,3 +179,6 @@ skills-lock.json
 
 # Multi-account local data (plaintext accounts + progress snapshots)
 data/
+
+# pytest 本地临时目录（--basetemp 指向项目内时产生）
+.pytest_tmp/
