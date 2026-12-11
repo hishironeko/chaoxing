@@ -2,31 +2,32 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Card, CardHeader, CardTitle, CardContent } from './ui/Card';
 import {
   CheckCircle2, Clock, AlertCircle, Play, BookOpen,
-  FileText, XCircle, Loader2, ChevronDown, ChevronRight,
-  Activity, TrendingUp, Film, MonitorPlay, StopCircle,
+  FileText, XCircle, Loader2, ChevronDown, ChevronRight, Film, MonitorPlay, StopCircle, ArrowDown,
 } from 'lucide-react';
 import api from '../api/axios';
 import { statusInfoOf, formatTimestamp, progressWidth } from '../lib/status';
+import { Stagger, StaggerItem } from './motion/Reveal';
+import { CountUp } from '../lib/useCountUp';
 
 const TERMINAL_STATUSES = ['completed', 'error', 'cancelled', 'interrupted', 'idle'];
 
 const getLogLevelColor = (text) => {
   if (text.includes('| ERROR |')) return 'text-red-400';
-  if (text.includes('| WARNING |')) return 'text-yellow-400';
-  if (text.includes('| SUCCESS |')) return 'text-green-400';
-  return 'text-gray-300';
+  if (text.includes('| WARNING |')) return 'text-amber-400';
+  if (text.includes('| SUCCESS |')) return 'text-emerald-400';
+  return 'text-neutral-300';
 };
 
 const getCourseStatusIcon = (status) => {
   switch (status) {
     case 'running':
-      return <Loader2 className="h-4 w-4 text-blue-500 animate-spin" />;
+      return <Loader2 className="h-4 w-4 text-[#3E5BA9] animate-spin" />;
     case 'completed':
-      return <CheckCircle2 className="h-4 w-4 text-green-500" />;
+      return <CheckCircle2 className="h-4 w-4 text-[#3E5BA9]" />;
     case 'error':
-      return <XCircle className="h-4 w-4 text-red-500" />;
+      return <XCircle className="h-4 w-4 text-[#C4675A]" />;
     default:
-      return <Clock className="h-4 w-4 text-gray-400" />;
+      return <Clock className="h-4 w-4 text-[#9AA1AD]" />;
   }
 };
 
@@ -35,8 +36,25 @@ const StudyProgress = ({ username }) => {
   const [taskDetails, setTaskDetails] = useState(null);
   const [logs, setLogs] = useState([]);
   const [expandedCourses, setExpandedCourses] = useState(new Set());
-  const logsEndRef = useRef(null);
+  const logsContainerRef = useRef(null);
   const cursorRef = useRef(0);
+  // 日志跟随：用户上翻历史时暂停自动滚动，回到最新才恢复
+  const stickRef = useRef(true);
+  const [stick, setStick] = useState(true);
+
+  const handleLogScroll = (e) => {
+    const el = e.currentTarget;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    stickRef.current = nearBottom;
+    setStick(nearBottom);
+  };
+
+  const scrollToLatest = () => {
+    stickRef.current = true;
+    setStick(true);
+    const container = logsContainerRef.current;
+    if (container) container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+  };
 
   const encoded = encodeURIComponent(username);
 
@@ -92,7 +110,10 @@ const StudyProgress = ({ username }) => {
   }, [encoded]);
 
   useEffect(() => {
-    logsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (stickRef.current) {
+      const container = logsContainerRef.current;
+      if (container) container.scrollTop = container.scrollHeight;
+    }
   }, [logs]);
 
   const toggleCourse = (courseId) => {
@@ -112,11 +133,18 @@ const StudyProgress = ({ username }) => {
   const StatusIcon = statusValue === 'running' ? Play
     : statusValue === 'completed' ? CheckCircle2
     : statusValue === 'error' ? AlertCircle
-    : statusValue === 'cancelled' ? StopCircle
+    : statusValue === 'cancelled' || statusValue === 'stopping' ? StopCircle
     : Clock;
 
   const stats = taskStatus?.stats || {};
   const percent = progressWidth(stats.completed_tasks || 0, stats.total_tasks || 0);
+
+  // 课程进度：运行态用 progress/total；终态快照没有这两个字段，从 courses 数组推导
+  const snapshotCourses = taskStatus?.courses || [];
+  const courseTotal = snapshotCourses.length || taskStatus?.total || 0;
+  const courseDone = snapshotCourses.length
+    ? snapshotCourses.filter((c) => c.status === 'completed').length
+    : taskStatus?.progress || 0;
 
   const formatTime = (seconds) => {
     const m = Math.floor(seconds / 60);
@@ -126,65 +154,28 @@ const StudyProgress = ({ username }) => {
 
   return (
     <div className="space-y-6">
-      {/* Statistics Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-muted-foreground">课程进度</p>
-                <p className="text-2xl font-bold text-gray-900 mt-1">
-                  {taskStatus?.progress || 0} / {taskStatus?.total || 0}
-                </p>
-              </div>
-              <BookOpen className="h-8 w-8 text-blue-500" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-muted-foreground">章节统计</p>
-                <p className="text-2xl font-bold text-gray-900 mt-1">
-                  {stats.completed_chapters || 0} / {stats.total_chapters || 0}
-                </p>
-              </div>
-              <FileText className="h-8 w-8 text-green-500" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-muted-foreground">任务状态</p>
-                <p className="text-lg font-semibold mt-1 flex items-center">
-                  <StatusIcon className={`mr-2 h-5 w-5 ${statusInfo.color}`} />
-                  {statusInfo.text}
-                </p>
-              </div>
-              <Activity className="h-8 w-8 text-purple-500" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-muted-foreground">任务点</p>
-                <p className="text-2xl font-bold text-gray-900 mt-1">
-                  {stats.completed_tasks || 0} / {stats.total_tasks || 0}
-                </p>
-              </div>
-              <TrendingUp className="h-8 w-8 text-orange-500" />
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+      {/* 统计：内联数字组，竖 hairline 分隔 */}
+      <Stagger className="flex flex-wrap items-stretch border-y border-border">
+        {[
+          { label: '课程进度', node: <><CountUp value={courseDone} /> / <CountUp value={courseTotal} /></> },
+          { label: '章节统计', node: <><CountUp value={stats.completed_chapters || 0} /> / <CountUp value={stats.total_chapters || 0} /></> },
+          {
+            label: '任务状态',
+            node: (
+              <span className={`flex items-center gap-2 text-2xl font-bold ${statusInfo.color}`}>
+                <StatusIcon className="h-6 w-6" />
+                {statusInfo.text}
+              </span>
+            ),
+          },
+          { label: '任务点', node: <><CountUp value={stats.completed_tasks || 0} /> / <CountUp value={stats.total_tasks || 0} /></> },
+        ].map(({ label, node }, i) => (
+          <StaggerItem key={label} className={`pr-8 ${i > 0 ? 'pl-8 border-l border-[#D8DBE3]' : ''} py-4`}>
+            <p className="text-xs text-[#6B7280]">{label}</p>
+            <p className="text-2xl font-bold text-[#232D4D] mt-1 leading-none flex items-center min-h-[2rem]">{node}</p>
+          </StaggerItem>
+        ))}
+      </Stagger>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Main Content Area */}
@@ -202,26 +193,30 @@ const StudyProgress = ({ username }) => {
                     {stats.completed_tasks || 0} / {stats.total_tasks || 0} 个任务点
                   </span>
                 </div>
-                <div className="w-full bg-gray-200 rounded-full h-3 overflow-hidden">
+                <div className="w-full bg-[#E2E4EA] rounded-full h-3 overflow-hidden">
                   <div
-                    className="bg-gradient-to-r from-blue-500 to-blue-600 h-full transition-all duration-500 ease-out"
-                    style={{ width: `${percent}%` }}
+                    className={`h-full w-full rounded-full origin-left transition-transform duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                      statusValue === 'error' ? 'bg-[#B3402F]'
+                      : statusValue === 'completed' ? 'bg-[#22705B]'
+                      : 'bg-[#C9970A]'
+                    }`}
+                    style={{ transform: `scaleX(${percent / 100})` }}
                   />
                 </div>
               </div>
 
               {statusValue === 'running' && taskStatus?.current_course && (
-                <div className="p-4 bg-gradient-to-r from-blue-50 to-indigo-50 rounded-lg border border-blue-100">
+                <div className="p-4 bg-[#E5E9F4] rounded-lg border border-[#C9CFDD]">
                   <div className="flex items-start">
-                    <div className="p-2 bg-white rounded-lg shadow-sm mr-4">
-                      <Loader2 className="h-6 w-6 text-blue-600 animate-spin" />
+                    <div className="p-2 bg-card rounded-lg shadow-sm mr-4">
+                      <Loader2 className="h-6 w-6 text-[#3E5BA9] animate-spin" />
                     </div>
                     <div className="flex-1">
-                      <p className="text-sm text-blue-600 font-medium mb-1">正在学习</p>
-                      <h3 className="text-lg font-bold text-gray-900 mb-1">{taskStatus.current_course}</h3>
+                      <p className="text-sm text-[#3E5BA9] font-medium mb-1">正在学习</p>
+                      <h3 className="text-lg font-bold text-[#232D4D] mb-1">{taskStatus.current_course}</h3>
                       {taskStatus.current_chapter && (
-                        <div className="flex items-center text-sm text-gray-600">
-                          <span className="bg-blue-100 text-blue-700 px-2 py-0.5 rounded text-xs mr-2">章节</span>
+                        <div className="flex items-center text-sm text-[#6B7280]">
+                          <span className="bg-[#DCE1F0] text-[#33498C] px-2 py-0.5 rounded text-xs mr-2">章节</span>
                           {taskStatus.current_chapter}
                         </div>
                       )}
@@ -232,44 +227,44 @@ const StudyProgress = ({ username }) => {
 
               {/* 视频播放进度 */}
               {taskDetails?.active_jobs && Object.keys(taskDetails.active_jobs).length > 0 && (
-                <div className="space-y-4 mt-6 pt-6 border-t border-gray-100">
+                <div className="space-y-4 mt-6 pt-6 border-t border-border">
                   <div className="flex items-center space-x-2 mb-4">
-                    <MonitorPlay className="h-5 w-5 text-indigo-600" />
-                    <h3 className="font-semibold text-gray-900">
+                    <MonitorPlay className="h-5 w-5 text-[#3E5BA9]" />
+                    <h3 className="font-semibold text-[#232D4D]">
                       正在播放视频 ({Object.keys(taskDetails.active_jobs).length})
                     </h3>
                   </div>
                   <div className="grid grid-cols-1 gap-4">
                     {Object.values(taskDetails.active_jobs).map((job, index) => (
-                      <div key={index} className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
+                      <div key={index} className="bg-card border border-border rounded-xl p-4 shadow-sm">
                         <div className="flex justify-between items-start mb-3">
                           <div className="flex items-start space-x-3 overflow-hidden">
-                            <div className="p-2 bg-indigo-50 rounded-lg flex-shrink-0">
-                              <Film className="h-5 w-5 text-indigo-500" />
+                            <div className="p-2 bg-[#E5E9F4] rounded-lg flex-shrink-0">
+                              <Film className="h-5 w-5 text-[#3E5BA9]" />
                             </div>
                             <div className="min-w-0 flex-1">
-                              <h4 className="font-medium text-gray-900 truncate" title={job.job_name}>
+                              <h4 className="font-medium text-[#232D4D] truncate" title={job.job_name}>
                                 {job.job_name || '未知任务'}
                               </h4>
-                              <p className="text-xs text-gray-500 truncate mt-0.5 flex items-center" title={job.course_name}>
+                              <p className="text-xs text-[#6B7280] truncate mt-0.5 flex items-center" title={job.course_name}>
                                 <BookOpen className="h-3 w-3 mr-1" />
                                 {job.course_name}
                               </p>
                             </div>
                           </div>
-                          <span className="text-lg font-bold text-indigo-600 flex-shrink-0 ml-4">
+                          <span className="text-lg font-bold text-[#3E5BA9] flex-shrink-0 ml-4">
                             {Math.round(job.progress)}%
                           </span>
                         </div>
                         <div className="relative pt-1">
-                          <div className="flex items-center justify-between text-xs text-gray-500 mb-1 font-mono">
+                          <div className="flex items-center justify-between text-xs text-[#6B7280] mb-1 font-mono">
                             <span>{formatTime(job.current_time)}</span>
                             <span>{formatTime(job.duration)}</span>
                           </div>
-                          <div className="overflow-hidden h-2 flex rounded-full bg-gray-100">
+                          <div className="overflow-hidden h-2 flex rounded-full bg-[#E2E4EA]">
                             <div
-                              style={{ width: `${Math.min(job.progress, 100)}%` }}
-                              className="bg-indigo-500 transition-all duration-500 ease-out"
+                              style={{ transform: `scaleX(${Math.min(job.progress, 100) / 100})` }}
+                              className="bg-[#3E5BA9] w-full origin-left rounded-full transition-transform duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]"
                             />
                           </div>
                         </div>
@@ -280,12 +275,12 @@ const StudyProgress = ({ username }) => {
               )}
 
               {taskStatus?.error && (
-                <div className="p-4 bg-red-50 border border-red-200 rounded-lg">
+                <div className="p-4 bg-[#F7E5E1] rounded-lg">
                   <div className="flex items-start">
-                    <AlertCircle className="h-5 w-5 text-red-600 mr-3 mt-0.5 flex-shrink-0" />
+                    <AlertCircle className="h-5 w-5 text-[#B3402F] mr-3 mt-0.5 flex-shrink-0" />
                     <div>
-                      <p className="text-sm text-red-600 font-semibold mb-1">错误信息</p>
-                      <p className="text-sm text-red-700">{taskStatus.error}</p>
+                      <p className="text-sm text-[#B3402F] font-semibold mb-1">错误信息</p>
+                      <p className="text-sm text-[#9C3223]">{taskStatus.error}</p>
                     </div>
                   </div>
                 </div>
@@ -305,40 +300,40 @@ const StudyProgress = ({ username }) => {
               <CardContent>
                 <div className="space-y-2">
                   {taskDetails.courses.map((course) => (
-                    <div key={course.id} className="border border-gray-200 rounded-lg overflow-hidden">
+                    <div key={course.id} className="border border-border rounded-lg overflow-hidden">
                       <div
-                        className="p-3 bg-gray-50 cursor-pointer hover:bg-gray-100 transition-colors flex items-center justify-between"
+                        className="p-3 bg-[#F7F8FA] cursor-pointer hover:bg-[#ECEEF2] transition-colors flex items-center justify-between"
                         onClick={() => toggleCourse(course.id)}
                       >
                         <div className="flex items-center flex-1">
                           {getCourseStatusIcon(course.status)}
-                          <span className="ml-3 font-medium text-gray-900">{course.title}</span>
+                          <span className="ml-3 font-medium text-[#232D4D]">{course.title}</span>
                         </div>
                         <div className="flex items-center space-x-2">
                           {course.chapters && course.chapters.length > 0 && (
-                            <span className="text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded">
+                            <span className="text-xs bg-[#DCE1F0] text-[#33498C] px-2 py-1 rounded">
                               {course.chapters.filter((c) => c.has_finished).reduce((sum, c) => sum + (c.jobCount || 1), 0)}
                               {' / '}
                               {course.chapters.reduce((sum, c) => sum + (c.jobCount || 1), 0)} 任务点
                             </span>
                           )}
                           {expandedCourses.has(course.id) ? (
-                            <ChevronDown className="h-4 w-4 text-gray-500" />
+                            <ChevronDown className="h-4 w-4 text-[#6B7280]" />
                           ) : (
-                            <ChevronRight className="h-4 w-4 text-gray-500" />
+                            <ChevronRight className="h-4 w-4 text-[#6B7280]" />
                           )}
                         </div>
                       </div>
 
                       {expandedCourses.has(course.id) && course.chapters?.length > 0 && (
-                        <div className="p-3 bg-white border-t border-gray-200">
+                        <div className="p-3 bg-card border-t border-border">
                           <div className="space-y-1">
                             {course.chapters.map((chapter, idx) => (
-                              <div key={chapter.id} className="flex items-center text-sm py-2 px-3 hover:bg-gray-50 rounded">
-                                <span className="text-gray-400 mr-3 w-6">{idx + 1}.</span>
-                                <span className="flex-1 text-gray-700">{chapter.title}</span>
+                              <div key={chapter.id} className="flex items-center text-sm py-2 px-3 hover:bg-[#F7F8FA] rounded">
+                                <span className="text-[#9AA1AD] mr-3 w-6">{idx + 1}.</span>
+                                <span className="flex-1 text-[#3E4557]">{chapter.title}</span>
                                 {chapter.has_finished && (
-                                  <CheckCircle2 className="h-4 w-4 text-green-500 ml-2" />
+                                  <CheckCircle2 className="h-4 w-4 text-[#3E5BA9] ml-2" />
                                 )}
                               </div>
                             ))}
@@ -361,9 +356,13 @@ const StudyProgress = ({ username }) => {
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="bg-gray-900 rounded-lg p-4 h-[400px] overflow-y-auto font-mono text-xs">
+              <div
+                ref={logsContainerRef}
+                className="bg-neutral-950 rounded-md p-4 h-[400px] overflow-y-auto font-mono text-xs"
+                onScroll={handleLogScroll}
+              >
                 {logs.length === 0 ? (
-                  <p className="text-gray-400">等待日志输出...</p>
+                  <p className="text-neutral-400">等待日志输出...</p>
                 ) : (
                   logs.map((line) => (
                     <div key={line.seq} className={`mb-1 whitespace-pre-wrap break-all ${getLogLevelColor(line.text)}`}>
@@ -371,7 +370,18 @@ const StudyProgress = ({ username }) => {
                     </div>
                   ))
                 )}
-                <div ref={logsEndRef} />
+              </div>
+              <div className="mt-2 h-6 text-right" aria-live="polite">
+                <button
+                  type="button"
+                  onClick={scrollToLatest}
+                  aria-hidden={stick}
+                  tabIndex={stick ? -1 : 0}
+                  className={`inline-flex items-center text-xs text-primary hover:text-primary/80 font-medium ${stick ? 'invisible pointer-events-none' : ''}`}
+                >
+                  回到最新
+                  <ArrowDown className="ml-1 h-3 w-3" />
+                </button>
               </div>
             </CardContent>
           </Card>
@@ -398,24 +408,24 @@ const StudyProgress = ({ username }) => {
               </div>
 
               {statusValue === 'completed' && (
-                <div className="p-3 bg-green-50 border border-green-200 rounded-lg">
-                  <p className="text-sm font-semibold text-green-700 flex items-center">
+                <div className="p-3 bg-[#E5E9F4] border border-[#C9CFDD] rounded-lg">
+                  <p className="text-sm font-semibold text-[#33498C] flex items-center">
                     <CheckCircle2 className="mr-2 h-4 w-4" />
                     所有任务已完成！
                   </p>
                 </div>
               )}
               {statusValue === 'error' && (
-                <div className="p-3 bg-red-50 border border-red-200 rounded-lg">
-                  <p className="text-sm font-semibold text-red-700 flex items-center">
+                <div className="p-3 bg-[#F7E5E1] rounded-lg">
+                  <p className="text-sm font-semibold text-[#9C3223] flex items-center">
                     <AlertCircle className="mr-2 h-4 w-4" />
                     任务执行失败
                   </p>
                 </div>
               )}
               {statusValue === 'cancelled' && (
-                <div className="p-3 bg-orange-50 border border-orange-200 rounded-lg">
-                  <p className="text-sm font-semibold text-orange-700 flex items-center">
+                <div className="p-3 bg-[#EDEEF2] border border-[#D8DBE3] rounded-lg">
+                  <p className="text-sm font-semibold text-[#9A6B00] flex items-center">
                     <StopCircle className="mr-2 h-4 w-4" />
                     任务已手动停止
                   </p>
@@ -432,30 +442,30 @@ const StudyProgress = ({ username }) => {
               <CardContent className="space-y-3">
                 <div className="flex justify-between items-center">
                   <span className="text-sm text-muted-foreground">总章节数</span>
-                  <span className="font-semibold text-gray-900">{stats.total_chapters || 0}</span>
+                  <span className="font-semibold text-[#232D4D]">{stats.total_chapters || 0}</span>
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-sm text-muted-foreground">已完成章节</span>
-                  <span className="font-semibold text-green-600">{stats.completed_chapters || 0}</span>
+                  <span className="font-semibold text-[#33498C]">{stats.completed_chapters || 0}</span>
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-sm text-muted-foreground">总任务数</span>
-                  <span className="font-semibold text-gray-900">{stats.total_tasks || 0}</span>
+                  <span className="font-semibold text-[#232D4D]">{stats.total_tasks || 0}</span>
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-sm text-muted-foreground">已完成任务</span>
-                  <span className="font-semibold text-green-600">{stats.completed_tasks || 0}</span>
+                  <span className="font-semibold text-[#33498C]">{stats.completed_tasks || 0}</span>
                 </div>
                 {stats.failed_tasks > 0 && (
                   <div className="flex justify-between items-center">
                     <span className="text-sm text-muted-foreground">失败任务</span>
-                    <span className="font-semibold text-red-600">{stats.failed_tasks}</span>
+                    <span className="font-semibold text-[#B3402F]">{stats.failed_tasks}</span>
                   </div>
                 )}
                 {stats.skipped_tasks > 0 && (
                   <div className="flex justify-between items-center">
                     <span className="text-sm text-muted-foreground">跳过任务</span>
-                    <span className="font-semibold text-yellow-600">{stats.skipped_tasks}</span>
+                    <span className="font-semibold text-[#9A6B00]">{stats.skipped_tasks}</span>
                   </div>
                 )}
               </CardContent>

@@ -16,6 +16,7 @@ const DEFAULT_OVERRIDE = {
   jobs: 4,
   notopen_action: 'retry',
   tiku_config: {},
+  ai_config: {},
   notification_config: {},
   ocr_config: {},
 };
@@ -25,6 +26,7 @@ const AccountDetailPage = ({ username }) => {
 
   const [account, setAccount] = useState(null);
   const [status, setStatus] = useState({ status: 'idle' });
+  const [notFound, setNotFound] = useState(false);
 
   const [courses, setCourses] = useState([]);
   const [coursesLoading, setCoursesLoading] = useState(false);
@@ -53,6 +55,9 @@ const AccountDetailPage = ({ username }) => {
           if (hasOverride) {
             setOverride({ ...DEFAULT_OVERRIDE, ...record.override });
           }
+          setNotFound(false);
+        } else {
+          setNotFound(true);
         }
       }
     } catch (err) {
@@ -156,7 +161,25 @@ const AccountDetailPage = ({ username }) => {
   };
 
   const running = status.status === 'running';
+  const stopping = status.status === 'stopping';
   const info = statusInfoOf(status.status);
+
+  if (notFound) {
+    return (
+      <div className="p-6">
+        <div className="max-w-md mx-auto text-center py-20" aria-live="polite">
+          <p className="text-lg font-semibold text-[#232D4D]">账号不存在或已被删除</p>
+          <p className="text-sm text-[#6B7280] mt-2">返回账号列表查看当前管理的账号</p>
+          <a
+            href="#/"
+            className="inline-flex items-center justify-center h-10 px-6 mt-6 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 active:scale-[0.98] transition-transform"
+          >
+            返回账号列表
+          </a>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="p-6">
@@ -166,13 +189,13 @@ const AccountDetailPage = ({ username }) => {
           <div className="flex items-center">
             <a
               href="#/"
-              className="mr-4 p-2 rounded-md hover:bg-gray-100 text-gray-600 transition-colors"
+              className="mr-4 p-2 rounded-md hover:bg-[#E2E4EA] text-[#6B7280] transition-colors"
               title="返回账号列表"
             >
               <ArrowLeft className="h-5 w-5" />
             </a>
             <div>
-              <h1 className="text-3xl font-bold text-gray-900 flex items-center">
+              <h1 className="text-3xl font-bold text-[#232D4D] flex items-center">
                 {maskPhone(username)}
                 <span className={`ml-3 text-sm font-medium px-2.5 py-1 rounded-full ${info.badge}`}>
                   {info.text}
@@ -185,9 +208,14 @@ const AccountDetailPage = ({ username }) => {
             </div>
           </div>
           {running ? (
-            <Button variant="outline" className="text-red-600" onClick={handleStop} disabled={actionBusy}>
+            <Button variant="outline" className="text-[#B3402F]" onClick={handleStop} disabled={actionBusy}>
               <Square className="mr-2 h-4 w-4" />
               停止任务
+            </Button>
+          ) : stopping ? (
+            <Button variant="outline" disabled>
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              正在停止…
             </Button>
           ) : (
             <Button onClick={handleStart} disabled={actionBusy}>
@@ -198,7 +226,7 @@ const AccountDetailPage = ({ username }) => {
         </div>
 
         {notice && (
-          <div className="mb-4 p-3 bg-blue-50 border border-blue-200 rounded-lg text-sm text-blue-700">
+          <div aria-live="polite" className="mb-4 p-3 bg-[#E5E9F4] border border-[#C9CFDD] rounded-lg text-sm text-[#33498C]">
             {notice}
           </div>
         )}
@@ -215,16 +243,18 @@ const AccountDetailPage = ({ username }) => {
                   </CardTitle>
                   <CardDescription>不选择任何课程则学习全部课程</CardDescription>
                 </div>
-                <Button variant="outline" size="sm" onClick={fetchCourses} disabled={coursesLoading || running}>
+                <Button variant="outline" size="sm" onClick={fetchCourses} disabled={coursesLoading || running || stopping}>
                   <RefreshCw className={`mr-2 h-4 w-4 ${coursesLoading ? 'animate-spin' : ''}`} />
                   刷新课程
                 </Button>
               </div>
             </CardHeader>
             <CardContent>
-              {running && (
-                <div className="mb-3 p-2 bg-orange-50 border border-orange-200 rounded text-xs text-orange-600">
-                  任务运行中无法刷新课程（避免重复登录顶号），请先停止任务
+              {(running || stopping) && (
+                <div className="mb-3 p-2 bg-[#F5EDD8] border border-[#E3D4AD] rounded text-xs text-[#9A6B00]">
+                  {stopping
+                    ? '任务正在停止，停下后即可刷新课程（重新登录会与未退出的会话冲突）'
+                    : '任务运行中无法刷新课程（避免重复登录顶号），请先停止任务'}
                 </div>
               )}
               {coursesLoading ? (
@@ -233,7 +263,7 @@ const AccountDetailPage = ({ username }) => {
                   正在登录超星获取课程列表...
                 </div>
               ) : coursesError ? (
-                <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-600">
+                <div className="p-3 bg-[#F7E5E1] rounded-lg text-sm text-[#B3402F]">
                   {coursesError}
                 </div>
               ) : courses.length === 0 ? (
@@ -248,24 +278,24 @@ const AccountDetailPage = ({ username }) => {
                       className={`p-4 rounded-lg border-2 cursor-pointer transition-all ${
                         selectedCourses.includes(course.courseId)
                           ? 'border-primary bg-primary/5'
-                          : 'border-gray-200 hover:border-gray-300'
+                          : 'border-border hover:border-[#C9CFDD]'
                       }`}
                       onClick={() => toggleCourse(course.courseId)}
                     >
                       <div className="flex items-start justify-between">
                         <div className="flex-1">
-                          <h3 className="font-semibold text-gray-900">{course.title}</h3>
+                          <h3 className="font-semibold text-[#232D4D]">{course.title}</h3>
                           <p className="text-sm text-muted-foreground mt-1">课程ID: {course.courseId}</p>
                         </div>
                         <div
                           className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${
                             selectedCourses.includes(course.courseId)
                               ? 'border-primary bg-primary'
-                              : 'border-gray-300'
+                              : 'border-[#C9CFDD]'
                           }`}
                         >
                           {selectedCourses.includes(course.courseId) && (
-                            <div className="w-2 h-2 bg-white rounded-full" />
+                            <div className="w-2 h-2 bg-card rounded-full" />
                           )}
                         </div>
                       </div>
@@ -295,7 +325,7 @@ const AccountDetailPage = ({ username }) => {
               <label className="flex items-center space-x-2 cursor-pointer">
                 <input
                   type="checkbox"
-                  className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary"
+                  className="h-4 w-4 rounded border-[#C9CFDD] text-primary focus:ring-primary"
                   checked={overrideEnabled}
                   onChange={(e) => setOverrideEnabled(e.target.checked)}
                 />
@@ -331,7 +361,7 @@ const AccountDetailPage = ({ username }) => {
                     <Label htmlFor="ov-notopen">未开放章节处理</Label>
                     <select
                       id="ov-notopen"
-                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
                       value={override.notopen_action}
                       onChange={(e) => setOverride({ ...override, notopen_action: e.target.value })}
                     >
@@ -356,7 +386,7 @@ const AccountDetailPage = ({ username }) => {
         </div>
 
         {/* 进度监控 */}
-        <h2 className="text-xl font-bold text-gray-900 mb-4">进度监控</h2>
+        <h2 className="text-xl font-bold text-[#232D4D] mb-4">进度监控</h2>
         <StudyProgress username={username} />
       </div>
     </div>

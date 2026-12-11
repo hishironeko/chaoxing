@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from './ui/Card';
 import Input from './ui/Input';
 import Label from './ui/Label';
-import { Settings2, Database, Bell, Eye } from 'lucide-react';
+import { Settings2, Database, Bell, Eye, Sparkles } from 'lucide-react';
 
 const AdvancedSettings = ({ settings, onChange }) => {
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -12,6 +12,16 @@ const AdvancedSettings = ({ settings, onChange }) => {
       ...settings,
       tiku_config: {
         ...settings.tiku_config,
+        [field]: value,
+      },
+    });
+  };
+
+  const handleAiChange = (field, value) => {
+    onChange({
+      ...settings,
+      ai_config: {
+        ...(settings.ai_config || {}),
         [field]: value,
       },
     });
@@ -66,7 +76,7 @@ const AdvancedSettings = ({ settings, onChange }) => {
                 <Label htmlFor="tiku-provider">题库提供商</Label>
                 <select
                   id="tiku-provider"
-                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
                   value={settings.tiku_config?.provider || ''}
                   onChange={(e) => handleTikuChange('provider', e.target.value)}
                 >
@@ -99,7 +109,7 @@ const AdvancedSettings = ({ settings, onChange }) => {
                     <Label htmlFor="tiku-submit">自动提交答题</Label>
                     <select
                       id="tiku-submit"
-                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
                       value={settings.tiku_config?.submit || 'false'}
                       onChange={(e) => handleTikuChange('submit', e.target.value)}
                     >
@@ -139,7 +149,6 @@ const AdvancedSettings = ({ settings, onChange }) => {
                     </p>
                   </div>
 
-                  {/* AI配置 */}
                   {(settings.tiku_config?.provider === 'AI' || settings.tiku_config?.provider === 'SiliconFlow') && (
                     <>
                       <div className="space-y-2">
@@ -228,6 +237,162 @@ const AdvancedSettings = ({ settings, onChange }) => {
             </CardContent>
           </Card>
 
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center text-lg">
+                <Sparkles className="mr-2 h-5 w-5" />
+                AI 答题兜底
+              </CardTitle>
+              <CardDescription>
+                可复核缓存和题库答案；无有效答案时使用 AI 判断选项
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="ai-enabled">启用 AI 兜底</Label>
+                <select
+                  id="ai-enabled"
+                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                  value={String(settings.ai_config?.enabled ?? false)}
+                  onChange={(e) => handleAiChange('enabled', e.target.value === 'true')}
+                >
+                  <option value="false">关闭</option>
+                  <option value="true">开启</option>
+                </select>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="ai-api-base">API 地址</Label>
+                <Input
+                  id="ai-api-base"
+                  type="text"
+                  placeholder="https://api.openai.com/v1"
+                  value={settings.ai_config?.api_base || ''}
+                  onChange={(e) => handleAiChange('api_base', e.target.value)}
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="ai-api-key">API Key</Label>
+                <Input
+                  id="ai-api-key"
+                  type="password"
+                  placeholder="sk-..."
+                  value={settings.ai_config?.api_key || ''}
+                  onChange={(e) => handleAiChange('api_key', e.target.value)}
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="ai-model">模型名称</Label>
+                <Input
+                  id="ai-model"
+                  type="text"
+                  placeholder="gpt-4o-mini"
+                  value={settings.ai_config?.model || ''}
+                  onChange={(e) => handleAiChange('model', e.target.value)}
+                />
+              </div>
+
+              <div className="border-t border-border pt-4 space-y-4">
+                <p className="text-sm font-medium">备用模型（主模型失败后重试）</p>
+                <div className="space-y-2">
+                  <Label htmlFor="ai-fallback-api-base">备用 API 地址</Label>
+                  <Input
+                    id="ai-fallback-api-base"
+                    type="text"
+                    placeholder="留空则沿用主 API 地址"
+                    value={settings.ai_config?.fallback_api_base || ''}
+                    onChange={(e) => handleAiChange('fallback_api_base', e.target.value)}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="ai-fallback-api-key">备用 API Key</Label>
+                  <Input
+                    id="ai-fallback-api-key"
+                    type="password"
+                    placeholder="留空则沿用主 API Key"
+                    value={settings.ai_config?.fallback_api_key || ''}
+                    onChange={(e) => handleAiChange('fallback_api_key', e.target.value)}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="ai-fallback-model">备用模型名称</Label>
+                  <Input
+                    id="ai-fallback-model"
+                    type="text"
+                    placeholder="例如 deepseek-chat"
+                    value={settings.ai_config?.fallback_model || ''}
+                    onChange={(e) => handleAiChange('fallback_model', e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="ai-temperature">Temperature</Label>
+                <Input
+                  id="ai-temperature"
+                  type="number"
+                  min="0"
+                  max="2"
+                  step="0.1"
+                  value={settings.ai_config?.temperature ?? 0}
+                  onChange={(e) => handleAiChange('temperature', parseFloat(e.target.value) || 0)}
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="ai-timeout">请求超时（秒）</Label>
+                <Input
+                  id="ai-timeout"
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={settings.ai_config?.timeout ?? 30}
+                  onChange={(e) => handleAiChange('timeout', parseFloat(e.target.value) || 30)}
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="ai-max-retries">最大重试次数</Label>
+                <Input
+                  id="ai-max-retries"
+                  type="number"
+                  min="1"
+                  max="5"
+                  step="1"
+                  value={settings.ai_config?.max_retries ?? 2}
+                  onChange={(e) => handleAiChange('max_retries', parseInt(e.target.value, 10) || 1)}
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="ai-retry-delay">重试间隔（秒）</Label>
+                <Input
+                  id="ai-retry-delay"
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  value={settings.ai_config?.retry_delay ?? 1}
+                  onChange={(e) => handleAiChange('retry_delay', parseFloat(e.target.value) || 0)}
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="ai-verify-cache">验证已有缓存答案</Label>
+                <select
+                  id="ai-verify-cache"
+                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                  value={String(settings.ai_config?.verify_cache_answer ?? false)}
+                  onChange={(e) => handleAiChange('verify_cache_answer', e.target.value === 'true')}
+                >
+                  <option value="false">关闭</option>
+                  <option value="true">开启</option>
+                </select>
+              </div>
+            </CardContent>
+          </Card>
+
           {/* 通知配置 */}
           <Card>
             <CardHeader>
@@ -244,7 +409,7 @@ const AdvancedSettings = ({ settings, onChange }) => {
                 <Label htmlFor="notification-provider">通知服务</Label>
                 <select
                   id="notification-provider"
-                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
                   value={settings.notification_config?.provider || ''}
                   onChange={(e) => handleNotificationChange('provider', e.target.value)}
                 >
@@ -308,7 +473,7 @@ const AdvancedSettings = ({ settings, onChange }) => {
                 <Label htmlFor="ocr-provider">OCR 提供商</Label>
                 <select
                   id="ocr-provider"
-                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
                   value={settings.ocr_config?.provider || ''}
                   onChange={(e) => handleOcrChange('provider', e.target.value)}
                 >

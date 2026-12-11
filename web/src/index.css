@@ -4,26 +4,27 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
+    /* 纸：冷调灰底；墨：藏青；靛：交互色；状态语义：绿=完成 黄=进行中 红=错误 */
+    --background: 225 14% 96%;
+    --foreground: 228 36% 22%;
     --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
+    --card-foreground: 228 36% 22%;
     --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
-    --primary: 221.2 83.2% 53.3%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 221.2 83.2% 53.3%;
-    --radius: 0.5rem;
+    --popover-foreground: 228 36% 22%;
+    --primary: 228 36% 22%;
+    --primary-foreground: 225 20% 97%;
+    --secondary: 225 12% 92%;
+    --secondary-foreground: 228 36% 22%;
+    --muted: 225 12% 92%;
+    --muted-foreground: 226 8% 42%;
+    --accent: 226 32% 93%;
+    --accent-foreground: 228 36% 22%;
+    --destructive: 8 57% 44%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 226 13% 87%;
+    --input: 226 13% 82%;
+    --ring: 227 47% 45%;
+    --radius: 0.625rem;
   }
 }
 
@@ -32,6 +33,29 @@
     @apply border-border;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground antialiased;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    /* 产品核心是进度计数：数字等宽，让多行进度纵向对齐 */
+    font-variant-numeric: tabular-nums;
+  }
+  ::selection {
+    background: hsl(var(--ring) / 0.25);
+  }
+}
+
+/* 运行呼吸灯：全站唯一非用户触发动效 */
+@keyframes lamp-breath {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.lamp-running {
+  animation: lamp-breath 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lamp-running {
+    animation: none;
   }
 }
