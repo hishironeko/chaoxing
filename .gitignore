@@ -182,3 +182,6 @@ data/
 
 # pytest 本地临时目录（--basetemp 指向项目内时产生）
 .pytest_tmp/
+
+# WorkBuddy 本地工作数据（记忆、会话缓存）
+.workbuddy-ai/
