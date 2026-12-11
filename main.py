@@ -41,9 +41,12 @@ def log_error(func):
     def wrapper(*args, **kwargs):
         try:
             func(*args, **kwargs)
-        except BaseException as e:
-            logger.error(f"Error in thread {threading.current_thread().name}: {e}")
-            traceback.print_exception(type(e), e, e.__traceback__)
+        except (SystemExit, KeyboardInterrupt):
+            # 退出信号直接透传：不当作错误记录，否则日志会被无关噪音污染
+            raise
+        except BaseException:
+            # logger.exception 会把完整栈写进日志文件，不受 tqdm 进度条覆盖影响
+            logger.exception(f"Error in thread {threading.current_thread().name}")
             raise
 
     return wrapper
@@ -309,6 +312,10 @@ class JobProcessor:
             if is_cancelled():
                 self._drain_on_cancel()
                 return
+            # 工作线程全部退出后，没有人再消费队列，等待必须提前结束
+            if not any(thread.is_alive() for thread in self.threads) and self.retry_queue.empty():
+                logger.error("所有工作线程已退出，剩余任务不再处理")
+                break
             time.sleep(0.3)
         time.sleep(0.5)
 
@@ -360,9 +367,14 @@ class JobProcessor:
             # 处理单个章节，并在需要时通过 config 中的回调上报章节完成进度
             try:
                 task.result = process_chapter(self.chaoxing, self.course, task.point, self.speed, self.config)
-            except Exception as exc:
+            except (SystemExit, KeyboardInterrupt) as exc:
+                # 线程里的退出信号只会杀死当前线程，必须按失败处理，
+                # 否则任务悬空、run() 的等待永远不会结束
+                logger.error(f"章节处理被中断 {task.point.get('title', '')}: {exc!r}")
+                task.result = ChapterResult.ERROR
+            except BaseException:
                 # 异常若逃出 worker，线程会带着未销账的任务死掉，run() 的等待将永远结束不了
-                logger.error(f"章节处理异常 {task.point.get('title', '')}: {exc}")
+                logger.exception(f"章节处理异常 {task.point.get('title', '')}")
                 task.result = ChapterResult.ERROR
 
             if task.result is ChapterResult.CANCELLED:
