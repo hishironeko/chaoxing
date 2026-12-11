@@ -215,6 +215,8 @@ class AIAnswerService:
         self.config = config
         self.transport = transport or RequestsChatTransport()
         self._sleep = sleep
+        # 模型一旦拒绝 temperature，后续请求直接省略，避免每次都先吃一个 400
+        self._omit_temperature = False
 
     def answer(self, question: AnswerQuestion) -> AnswerMatch | None:
         """请求、解析并验证一道题，所有外部失败均返回 None。"""
@@ -225,14 +227,11 @@ class AIAnswerService:
             return None
 
         endpoint = self._endpoint()
-        payload: dict[str, JsonValue] = {
-            "model": self.config.model,
-            "temperature": self.config.temperature,
-            "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": format_question(question)},
-            ],
-        }
+        messages: list[JsonValue] = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": format_question(question)},
+        ]
+        payload = self._build_payload(messages)
         headers = {
             "Authorization": f"Bearer {self.config.api_key}",
             "Content-Type": "application/json",
@@ -251,6 +250,24 @@ class AIAnswerService:
                     return None
                 self._sleep(self.config.retry_delay * attempt)
                 continue
+
+            # 部分模型（如 kimi-k3）不接受 temperature，去掉该参数立即重试一次
+            if self._rejected_temperature(response, payload):
+                logger.warning(
+                    f"模型不支持 temperature 参数，后续请求将省略该参数，响应={_response_snippet(response)}"
+                )
+                self._omit_temperature = True
+                payload = self._build_payload(messages)
+                try:
+                    response = self.transport.post(
+                        endpoint,
+                        headers=headers,
+                        json=payload,
+                        timeout=self.config.timeout,
+                    )
+                except requests.RequestException as exc:
+                    logger.warning(f"AI答题请求超时或网络错误，已停止重试: {exc}")
+                    return None
 
             if response.status_code in {401, 403}:
                 logger.warning(
@@ -286,6 +303,32 @@ class AIAnswerService:
     def _endpoint(self) -> str:
         base = self.config.api_base.rstrip("/")
         return base if base.endswith("/chat/completions") else f"{base}/chat/completions"
+
+    def _build_payload(self, messages: list[JsonValue]) -> dict[str, JsonValue]:
+        """组装请求体；temperature 在模型不兼容时会被省略。"""
+        payload: dict[str, JsonValue] = {
+            "model": self.config.model,
+            "messages": messages,
+        }
+        if not self._omit_temperature and self.config.temperature is not None:
+            payload["temperature"] = self.config.temperature
+        return payload
+
+    @staticmethod
+    def _rejected_temperature(response: ChatResponse, payload: Mapping[str, JsonValue]) -> bool:
+        """判断 400 是否由模型不接受 temperature 引起。"""
+        if "temperature" not in payload or response.status_code != 400:
+            return False
+        try:
+            text = (response.text or "").lower()
+        except Exception:
+            return False
+        if "temperature" not in text:
+            return False
+        return any(
+            hint in text
+            for hint in ("not supported", "unsupported", "invalid", "unknown")
+        )
 
 
 def _response_snippet(response: ChatResponse, limit: int = 300) -> str:
